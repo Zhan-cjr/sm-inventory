@@ -5,6 +5,7 @@ namespace App\Filament\Pages;
 use App\Models\Branch;
 use App\Models\ProductMonthlySalesHistory;
 use App\Models\Stock;
+use App\Services\BranchMigrationSpreadsheetReader;
 use App\Services\DynamicMinMaxService;
 use App\Services\SalesHistoryImportService;
 use BezhanSalleh\FilamentShield\Traits\HasPageShield;
@@ -34,6 +35,14 @@ class MigrasiHistoriPenjualan extends Page
     public bool $auto_recalculate = true;
     public int $eval_months = 12;
 
+    // Column mapping properties for uploaded Sales Excel
+    public int $sales_header_row = 8;
+    public string $sales_col_barcode = '';
+    public string $sales_col_sku = '';
+    public string $sales_col_name = '';
+    public string $sales_col_qty = '';
+    public array $detected_column_options = [];
+
     public function mount(): void
     {
         $defaultBranch = auth()->user()->branch_id ?? Branch::first()?->id ?? '';
@@ -51,6 +60,102 @@ class MigrasiHistoriPenjualan extends Page
     {
         $this->preview_data = null;
         $this->import_result = null;
+        $this->autoDetectSalesColumns();
+    }
+
+    public function updatedSalesHeaderRow(): void
+    {
+        $this->preview_data = null;
+        $this->refreshColumnOptionsForHeaderRow();
+    }
+
+    protected function autoDetectSalesColumns(): void
+    {
+        if (empty($this->files)) {
+            $this->detected_column_options = [];
+            return;
+        }
+
+        try {
+            $firstFile = is_array($this->files) ? reset($this->files) : $this->files;
+            if (!$firstFile || !method_exists($firstFile, 'getRealPath')) return;
+
+            $reader = app(BranchMigrationSpreadsheetReader::class);
+            $rows = $reader->readPreviewRows($firstFile->getRealPath(), 20);
+            if (empty($rows)) return;
+
+            $detected = $reader->detectSalesHeaderAndColumns($rows);
+            $map = $detected['mapping'];
+
+            $this->sales_header_row = (int) ($detected['header_row'] ?? 8);
+            $this->sales_col_barcode = $map['barcode'] !== null ? (string) $map['barcode'] : '';
+            $this->sales_col_sku = $map['sku'] !== null ? (string) $map['sku'] : '';
+            $this->sales_col_name = $map['name'] !== null ? (string) $map['name'] : '';
+            $this->sales_col_qty = $map['qty'] !== null ? (string) $map['qty'] : '';
+            $this->detected_column_options = $detected['column_options'] ?? [];
+        } catch (\Throwable) {
+            // Fallback silently if unreadable
+        }
+    }
+
+    protected function refreshColumnOptionsForHeaderRow(): void
+    {
+        if (empty($this->files)) return;
+        try {
+            $firstFile = is_array($this->files) ? reset($this->files) : $this->files;
+            if (!$firstFile || !method_exists($firstFile, 'getRealPath')) return;
+
+            $reader = app(BranchMigrationSpreadsheetReader::class);
+            $rows = $reader->readPreviewRows($firstFile->getRealPath(), max(22, $this->sales_header_row + 5));
+            $hIdx = max(0, $this->sales_header_row - 1);
+            $header = $rows[$hIdx] ?? [];
+            $sample = $rows[$hIdx + 1] ?? [];
+
+            $opts = [];
+            foreach ($header as $idx => $rawCol) {
+                $letter = $reader->columnLetterFromIndex((int) $idx);
+                $title = trim((string) $rawCol) ?: '(Tanpa Judul)';
+                $sVal = trim((string) ($sample[$idx] ?? ''));
+                if (mb_strlen($sVal) > 25) $sVal = mb_substr($sVal, 0, 25) . '...';
+                $opts[$idx] = "Kolom {$letter}: {$title}" . ($sVal !== '' ? " — Contoh: {$sVal}" : '');
+            }
+            if (!empty($opts)) {
+                $this->detected_column_options = $opts;
+            }
+        } catch (\Throwable) {
+        }
+    }
+
+    public function getMappingSampleRowsProperty(): array
+    {
+        if (empty($this->files)) return [];
+        try {
+            $firstFile = is_array($this->files) ? reset($this->files) : $this->files;
+            if (!$firstFile || !method_exists($firstFile, 'getRealPath')) return [];
+
+            $reader = app(BranchMigrationSpreadsheetReader::class);
+            $rows = $reader->readPreviewRows($firstFile->getRealPath(), max(24, $this->sales_header_row + 6));
+            $hIdx = max(0, $this->sales_header_row - 1);
+
+            $samples = array_values(array_filter(
+                array_slice($rows, $hIdx + 1, 8),
+                fn (array $r) => count(array_filter($r, fn ($v) => trim((string) $v) !== '')) > 0
+            ));
+            return array_slice($samples, 0, 3);
+        } catch (\Throwable) {
+            return [];
+        }
+    }
+
+    protected function getSalesMappingConfig(): array
+    {
+        return [
+            'header_row' => $this->sales_header_row,
+            'barcode' => $this->sales_col_barcode !== '' ? (int) $this->sales_col_barcode : null,
+            'sku' => $this->sales_col_sku !== '' ? (int) $this->sales_col_sku : null,
+            'name' => $this->sales_col_name !== '' ? (int) $this->sales_col_name : null,
+            'qty' => $this->sales_col_qty !== '' ? (int) $this->sales_col_qty : null,
+        ];
     }
 
     public function runPreview(?SalesHistoryImportService $importService = null): void
@@ -81,7 +186,7 @@ class MigrasiHistoriPenjualan extends Page
                 $filePaths[] = $file->getRealPath();
             }
 
-            $this->preview_data = $importService->preview($filePaths, $this->selected_branch_id);
+            $this->preview_data = $importService->preview($filePaths, $this->selected_branch_id, $this->getSalesMappingConfig());
 
             Notification::make()
                 ->title('Pratinjau Selesai')
@@ -103,10 +208,7 @@ class MigrasiHistoriPenjualan extends Page
         $dynamicService = $dynamicService ?? app(DynamicMinMaxService::class);
 
         if (empty($this->files)) {
-            Notification::make()
-                ->title('File Belum Dipilih')
-                ->warning()
-                ->send();
+            Notification::make()->title('File Belum Dipilih')->warning()->send();
             return;
         }
 
@@ -116,7 +218,7 @@ class MigrasiHistoriPenjualan extends Page
                 $filePaths[] = $file->getRealPath();
             }
 
-            $this->import_result = $importService->import($filePaths, $this->selected_branch_id);
+            $this->import_result = $importService->import($filePaths, $this->selected_branch_id, $this->getSalesMappingConfig());
 
             Notification::make()
                 ->title('Import Data Berhasil!')
@@ -124,16 +226,11 @@ class MigrasiHistoriPenjualan extends Page
                 ->success()
                 ->send();
 
-            // Auto recalculate Min-Max if checked
             if ($this->auto_recalculate) {
                 $this->runRecalculate($dynamicService);
             }
         } catch (\Throwable $e) {
-            Notification::make()
-                ->title('Gagal Melakukan Import')
-                ->body($e->getMessage())
-                ->danger()
-                ->send();
+            Notification::make()->title('Gagal Melakukan Import')->body($e->getMessage())->danger()->send();
         }
     }
 
@@ -142,10 +239,7 @@ class MigrasiHistoriPenjualan extends Page
         $dynamicService = $dynamicService ?? app(DynamicMinMaxService::class);
 
         if (empty($this->selected_branch_id)) {
-            Notification::make()
-                ->title('Pilih Cabang Terlebih Dahulu')
-                ->warning()
-                ->send();
+            Notification::make()->title('Pilih Cabang Terlebih Dahulu')->warning()->send();
             return;
         }
 
@@ -162,11 +256,7 @@ class MigrasiHistoriPenjualan extends Page
                 ->success()
                 ->send();
         } catch (\Throwable $e) {
-            Notification::make()
-                ->title('Kalkulasi Gagal')
-                ->body($e->getMessage())
-                ->danger()
-                ->send();
+            Notification::make()->title('Kalkulasi Gagal')->body($e->getMessage())->danger()->send();
         }
     }
 
@@ -176,6 +266,7 @@ class MigrasiHistoriPenjualan extends Page
         $this->preview_data = null;
         $this->import_result = null;
         $this->recalculate_result = null;
+        $this->detected_column_options = [];
     }
 
     public function getBranchStatsProperty(): array

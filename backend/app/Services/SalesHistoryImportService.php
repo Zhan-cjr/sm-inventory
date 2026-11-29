@@ -16,39 +16,40 @@ class SalesHistoryImportService
     /**
      * Preview files before actually storing into the database.
      */
-    public function preview(string|array $filePaths, string $branchId): array
+    public function preview(string|array $filePaths, string $branchId, ?array $customMapping = null): array
     {
-        return $this->processFiles($filePaths, $branchId, false);
+        return $this->processFiles($filePaths, $branchId, false, $customMapping);
     }
 
     /**
      * Import and persist parsed historical sales data.
      */
-    public function import(string|array $filePaths, string $branchId): array
+    public function import(string|array $filePaths, string $branchId, ?array $customMapping = null): array
     {
-        return $this->processFiles($filePaths, $branchId, true);
+        return $this->processFiles($filePaths, $branchId, true, $customMapping);
     }
 
     /**
      * Core processing engine for multi-file and multi-sheet legacy reports.
      */
-    protected function processFiles(string|array $filePaths, string $branchId, bool $persist): array
+    protected function processFiles(string|array $filePaths, string $branchId, bool $persist, ?array $customMapping = null): array
     {
         $files = is_array($filePaths) ? $filePaths : [$filePaths];
 
-        // Eager load product lookup map: barcode -> Product, sku -> Product, metadata -> Product
+        // Eager load product lookup map: barcode -> Product, sku -> Product, metadata -> Product, product_barcodes -> Product
         $products = Product::select('id', 'name', 'barcode', 'sku', 'metadata')->get();
+        $productById = [];
         $barcodeMap = [];
         $skuMap = [];
 
         foreach ($products as $p) {
+            $productById[$p->id] = $p;
             if (!empty($p->barcode)) {
                 $barcodeMap[trim((string)$p->barcode)] = $p;
             }
             if (!empty($p->sku)) {
                 $skuMap[trim((string)$p->sku)] = $p;
             }
-            // Check metadata additional_barcodes
             $meta = $p->metadata;
             if (is_array($meta) && !empty($meta['additional_barcodes'])) {
                 $additional = is_array($meta['additional_barcodes']) 
@@ -59,6 +60,15 @@ class SalesHistoryImportService
                     if (!empty($addBc) && !isset($barcodeMap[$addBc])) {
                         $barcodeMap[$addBc] = $p;
                     }
+                }
+            }
+        }
+
+        if (DB::getSchemaBuilder()->hasTable('product_barcodes')) {
+            foreach (DB::table('product_barcodes')->select(['product_id', 'barcode'])->get() as $pb) {
+                $pbCode = trim((string) $pb->barcode);
+                if ($pbCode !== '' && isset($productById[$pb->product_id]) && !isset($barcodeMap[$pbCode])) {
+                    $barcodeMap[$pbCode] = $productById[$pb->product_id];
                 }
             }
         }
@@ -92,7 +102,7 @@ class SalesHistoryImportService
                         continue;
                     }
 
-                    $sheetSummary = $this->parseSheet($sheet, $sheetName, $barcodeMap, $skuMap, $branchId);
+                    $sheetSummary = $this->parseSheet($sheet, $sheetName, $barcodeMap, $skuMap, $branchId, $customMapping);
                     if ($sheetSummary['total_rows'] === 0) {
                         continue; // Skip empty sheets
                     }
@@ -178,7 +188,8 @@ class SalesHistoryImportService
         string $sheetName,
         array &$barcodeMap,
         array &$skuMap,
-        string $branchId
+        string $branchId,
+        ?array $customMapping = null
     ): array {
         // Fast in-memory array reading (keyed by 1-based row and column letters 'A', 'B'...)
         $sheetData = $sheet->toArray(null, false, false, true);
@@ -188,7 +199,7 @@ class SalesHistoryImportService
         // 1. Detect Year & Month from sheet content (rows 1-7) or sheet name
         [$year, $month] = $this->detectPeriod($sheet, $sheetName, $sheetData);
 
-        // 2. Find table header row
+        // 2. Use explicit user column mapping if provided, otherwise auto-detect
         $headerRowIndex = null;
         $colMap = [
             'sku' => null,
@@ -197,58 +208,63 @@ class SalesHistoryImportService
             'qty' => null,
         ];
 
-        for ($row = 1; $row <= min(15, $highestRow); $row++) {
-            $rowValues = [];
-            for ($col = 'A'; $col <= 'Z'; $col++) {
-                $val = trim((string)($sheetData[$row][$col] ?? ''));
-                if (!empty($val)) {
-                    $rowValues[$col] = strtolower($val);
-                }
-                if ($col === $highestCol) break;
-            }
+        $hasExplicitMapping = is_array($customMapping)
+            && isset($customMapping['qty']) && $customMapping['qty'] !== ''
+            && ((isset($customMapping['barcode']) && $customMapping['barcode'] !== '') || (isset($customMapping['sku']) && $customMapping['sku'] !== ''));
 
-            // Check if this row looks like the header
-            $hasSku = false;
-            $hasBarcode = false;
-            $hasQty = false;
-
-            foreach ($rowValues as $col => $val) {
-                if (preg_match('/^(kd\s*brg|kode\s*barang|sku|kode)$/i', $val)) {
-                    $colMap['sku'] = $col;
-                    $hasSku = true;
-                }
-                if (preg_match('/^(barcode|kode\s*barcode)$/i', $val)) {
-                    $colMap['barcode'] = $col;
-                    $hasBarcode = true;
-                }
-                if (preg_match('/^(nm\s*brg|nama\s*barang|nama\s*produk|produk)$/i', $val)) {
-                    $colMap['name'] = $col;
-                }
-                if (preg_match('/^(qty|jumlah|kuantitas|terjual)$/i', $val)) {
-                    $colMap['qty'] = $col;
-                    $hasQty = true;
-                }
-            }
-
-            if (($hasBarcode || $hasSku) && $hasQty) {
-                $headerRowIndex = $row;
-                break;
-            }
-        }
-
-        // Fallback default column positions matching user's legacy report format:
-        // Col A = Kd Brg, Col B = Barcode, Col C = Nm Brg, Col E = Qty
-        if (!$headerRowIndex) {
-            $headerRowIndex = 8;
-            $colMap = [
-                'sku' => 'A',
-                'barcode' => 'B',
-                'name' => 'C',
-                'qty' => 'E',
-            ];
+        if ($hasExplicitMapping) {
+            $readerHelper = app(BranchMigrationSpreadsheetReader::class);
+            $headerRowIndex = max(1, (int) ($customMapping['header_row'] ?? 1));
+            $colMap['sku'] = ($customMapping['sku'] !== null && $customMapping['sku'] !== '') ? $readerHelper->columnLetterFromIndex((int) $customMapping['sku']) : null;
+            $colMap['barcode'] = ($customMapping['barcode'] !== null && $customMapping['barcode'] !== '') ? $readerHelper->columnLetterFromIndex((int) $customMapping['barcode']) : null;
+            $colMap['name'] = ($customMapping['name'] !== null && $customMapping['name'] !== '') ? $readerHelper->columnLetterFromIndex((int) $customMapping['name']) : null;
+            $colMap['qty'] = $readerHelper->columnLetterFromIndex((int) $customMapping['qty']);
         } else {
-            if (!$colMap['barcode'] && !$colMap['sku']) $colMap['barcode'] = 'B';
-            if (!$colMap['qty']) $colMap['qty'] = 'E';
+            for ($row = 1; $row <= min(18, $highestRow); $row++) {
+                $rowValues = [];
+                for ($col = 'A'; $col <= 'Z'; $col++) {
+                    $val = trim((string)($sheetData[$row][$col] ?? ''));
+                    if (!empty($val)) {
+                        $rowValues[$col] = strtolower($val);
+                    }
+                    if ($col === $highestCol) break;
+                }
+
+                $hasSku = false;
+                $hasBarcode = false;
+                $hasQty = false;
+
+                foreach ($rowValues as $col => $val) {
+                    if (preg_match('/^(kd\s*brg|kode\s*barang|kode\s*#.*|no\.?\s*barang|item\s*no|plu|sku|kode)$/i', $val)) {
+                        $colMap['sku'] = $col;
+                        $hasSku = true;
+                    }
+                    if (preg_match('/^(barcode|upc\/barcode.*|upc|kode\s*barcode|ean)$/i', $val)) {
+                        $colMap['barcode'] = $col;
+                        $hasBarcode = true;
+                    }
+                    if (preg_match('/^(nm\s*brg|nama\s*barang|keterangan\s*barang|keterangan|deskripsi\s*barang|nama\s*produk|produk|nama)$/i', $val)) {
+                        $colMap['name'] = $col;
+                    }
+                    if (preg_match('/^(qty|kua|jumlah|kuantitas|qty\s*terjual|kuantitas\s*penjualan|terjual|quantity)$/i', $val)) {
+                        $colMap['qty'] = $col;
+                        $hasQty = true;
+                    }
+                }
+
+                if (($hasBarcode || $hasSku) && $hasQty) {
+                    $headerRowIndex = $row;
+                    break;
+                }
+            }
+
+            if (!$headerRowIndex) {
+                $headerRowIndex = 8;
+                $colMap = ['sku' => 'A', 'barcode' => 'B', 'name' => 'C', 'qty' => 'E'];
+            } else {
+                if (!$colMap['barcode'] && !$colMap['sku']) $colMap['barcode'] = 'B';
+                if (!$colMap['qty']) $colMap['qty'] = 'E';
+            }
         }
 
         $matchedRecords = [];

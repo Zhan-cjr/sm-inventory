@@ -267,6 +267,98 @@
                         @endforeach
                     </ul>
                 </div>
+
+                <!-- Interactive Column Mapping & 3-Row Preview -->
+                <div style="margin-top: 1rem; padding: 1.15rem; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 0.75rem;">
+                    <div style="font-size: 0.925rem; font-weight: 700; color: #0f172a; margin-bottom: 0.25rem;">
+                        Pemetaan Kolom Excel Penjualan & Pratinjau Data
+                    </div>
+                    <div style="font-size: 0.78rem; color: #64748b; margin-bottom: 0.85rem;">
+                        Pastikan baris header dan kolom <strong>Barcode / Kode Barang</strong> serta <strong>Qty Terjual</strong> sesuai dengan format file Excel Anda (mendukung aplikasi lama & Accurate Online).
+                    </div>
+
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0.75rem; margin-bottom: 1rem;">
+                        <div>
+                            <label style="display: block; font-size: 0.78rem; font-weight: 600; color: #334155; margin-bottom: 0.25rem;">Baris Header Tabel</label>
+                            <input type="number" min="1" max="30" wire:model.live="sales_header_row" style="width: 100%; padding: 0.45rem 0.65rem; border-radius: 0.5rem; border: 1px solid #cbd5e1; font-size: 0.82rem; background: #fff; color: #0f172a;">
+                        </div>
+
+                        <div>
+                            <label style="display: block; font-size: 0.78rem; font-weight: 600; color: #334155; margin-bottom: 0.25rem;">Kolom Barcode</label>
+                            <select wire:model.live="sales_col_barcode" style="width: 100%; padding: 0.45rem 0.65rem; border-radius: 0.5rem; border: 1px solid #cbd5e1; font-size: 0.82rem; background: #fff; color: #0f172a;">
+                                <option value="">-- Tanpa Barcode --</option>
+                                @foreach ($detected_column_options as $colIdx => $colLabel)
+                                    <option value="{{ $colIdx }}">{{ $colLabel }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+
+                        <div>
+                            <label style="display: block; font-size: 0.78rem; font-weight: 600; color: #334155; margin-bottom: 0.25rem;">Kolom Kode Barang / SKU</label>
+                            <select wire:model.live="sales_col_sku" style="width: 100%; padding: 0.45rem 0.65rem; border-radius: 0.5rem; border: 1px solid #cbd5e1; font-size: 0.82rem; background: #fff; color: #0f172a;">
+                                <option value="">-- Opsional --</option>
+                                @foreach ($detected_column_options as $colIdx => $colLabel)
+                                    <option value="{{ $colIdx }}">{{ $colLabel }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+
+                        <div>
+                            <label style="display: block; font-size: 0.78rem; font-weight: 600; color: #334155; margin-bottom: 0.25rem;">Kolom Nama Barang</label>
+                            <select wire:model.live="sales_col_name" style="width: 100%; padding: 0.45rem 0.65rem; border-radius: 0.5rem; border: 1px solid #cbd5e1; font-size: 0.82rem; background: #fff; color: #0f172a;">
+                                <option value="">-- Opsional --</option>
+                                @foreach ($detected_column_options as $colIdx => $colLabel)
+                                    <option value="{{ $colIdx }}">{{ $colLabel }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+
+                        <div>
+                            <label style="display: block; font-size: 0.78rem; font-weight: 600; color: #0369a1; margin-bottom: 0.25rem;">Kolom Qty Terjual (Wajib)</label>
+                            <select wire:model.live="sales_col_qty" style="width: 100%; padding: 0.45rem 0.65rem; border-radius: 0.5rem; border: 1px solid #38bdf8; font-size: 0.82rem; background: #fff; color: #0f172a;">
+                                <option value="">-- Pilih Kolom Qty --</option>
+                                @foreach ($detected_column_options as $colIdx => $colLabel)
+                                    <option value="{{ $colIdx }}">{{ $colLabel }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+                    </div>
+
+                    @php
+                        $sampleSalesRows = $this->mapping_sample_rows;
+                    @endphp
+                    @if (!empty($sampleSalesRows))
+                        <div style="font-size: 0.76rem; font-weight: 600; color: #475569; margin-bottom: 0.35rem;">
+                            Pratinjau 3 Baris Pertama Hasil Pemetaan:
+                        </div>
+                        <div style="overflow-x: auto; border: 1px solid #cbd5e1; border-radius: 0.5rem; background: #fff;">
+                            <table style="width: 100%; border-collapse: collapse; font-size: 0.8rem;">
+                                <thead>
+                                    <tr style="background: #1e293b; color: #fff; text-align: left;">
+                                        <th style="padding: 6px 10px;">Barcode</th>
+                                        <th style="padding: 6px 10px;">Kode Barang / SKU</th>
+                                        <th style="padding: 6px 10px;">Nama Barang</th>
+                                        <th style="padding: 6px 10px; text-align: right;">Qty Terjual</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach ($sampleSalesRows as $sRow)
+                                        <tr style="border-top: 1px solid #e2e8f0; color: #1e293b;">
+                                            <td style="padding: 6px 10px; font-family: monospace;">{{ $sales_col_barcode !== '' ? ($sRow[(int) $sales_col_barcode] ?? '-') : '-' }}</td>
+                                            <td style="padding: 6px 10px; font-family: monospace;">{{ $sales_col_sku !== '' ? ($sRow[(int) $sales_col_sku] ?? '-') : '-' }}</td>
+                                            <td style="padding: 6px 10px;">{{ $sales_col_name !== '' ? ($sRow[(int) $sales_col_name] ?? '-') : '-' }}</td>
+                                            <td style="padding: 6px 10px; text-align: right; font-weight: 700; color: #0284c7;">{{ $sales_col_qty !== '' ? ($sRow[(int) $sales_col_qty] ?? '-') : '-' }}</td>
+                                        </tr>
+                                    @endforeach
+                                </tbody>
+                            </table>
+                        </div>
+                    @else
+                        <div style="font-size: 0.78rem; color: #dc2626;">
+                            Tidak ada baris data setelah baris header #{{ $sales_header_row }}. Silakan sesuaikan angka Baris Header Tabel di atas.
+                        </div>
+                    @endif
+                </div>
             @endif
 
             <!-- Action Controls -->
