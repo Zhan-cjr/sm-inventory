@@ -4,11 +4,13 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
@@ -37,6 +39,7 @@ public class MainActivity extends AppCompatActivity {
     private WebView webView;
     private EscPosPrinterBridge printerBridge;
     private int currentZoomPercent = 100;
+    private boolean menuCollapsed = false;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -44,6 +47,11 @@ public class MainActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
 
         FrameLayout root = new FrameLayout(this);
+        root.setLayoutParams(new ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
         webView = new WebView(this);
         root.addView(webView, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
@@ -69,6 +77,12 @@ public class MainActivity extends AppCompatActivity {
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                printerBridge.syncSettingsToWebView();
+            }
+
+            @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 if (request != null && request.isForMainFrame()) {
                     String desc = error != null && error.getDescription() != null
@@ -93,14 +107,14 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        // Top-left floating View | Settings bar (replaces Desktop Alt menu for tablet touchscreen)
+        // Compact floating View | Settings pill in top-left corner
         LinearLayout topBar = createTopMenuBar();
         FrameLayout.LayoutParams barParams = new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT,
             FrameLayout.LayoutParams.WRAP_CONTENT
         );
         barParams.gravity = Gravity.TOP | Gravity.START;
-        int margin = dp(8);
+        int margin = dp(6);
         barParams.setMargins(margin, margin, margin, margin);
         root.addView(topBar, barParams);
 
@@ -133,41 +147,55 @@ public class MainActivity extends AppCompatActivity {
 
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Color.parseColor("#E6FFFFFF"));
-        bg.setCornerRadius(dp(8));
+        bg.setCornerRadius(dp(6));
         bg.setStroke(dp(1), Color.parseColor("#CBD5E1"));
         bar.setBackground(bg);
         bar.setElevation(dp(4));
-        bar.setPadding(dp(6), dp(4), dp(6), dp(4));
+        bar.setPadding(dp(4), dp(2), dp(4), dp(2));
 
-        TextView viewBtn = createMenuChip("View");
+        final TextView toggleBtn = createMenuChip("☰");
+        toggleBtn.setTypeface(null, Typeface.BOLD);
+
+        final TextView viewBtn = createMenuChip("View");
         viewBtn.setOnClickListener(this::showViewMenu);
 
-        View divider = new View(this);
-        LinearLayout.LayoutParams divParams = new LinearLayout.LayoutParams(dp(1), dp(14));
-        divParams.setMargins(dp(4), 0, dp(4), 0);
-        divider.setBackgroundColor(Color.parseColor("#CBD5E1"));
-
-        TextView settingsBtn = createMenuChip("Settings");
+        final TextView settingsBtn = createMenuChip("Settings");
         settingsBtn.setOnClickListener(v -> printerBridge.openPrinterSettings());
 
-        bar.addView(viewBtn);
-        bar.addView(divider);
-        bar.addView(settingsBtn);
+        toggleBtn.setOnClickListener(v -> {
+            menuCollapsed = !menuCollapsed;
+            viewBtn.setVisibility(menuCollapsed ? View.GONE : View.VISIBLE);
+            settingsBtn.setVisibility(menuCollapsed ? View.GONE : View.VISIBLE);
+        });
+
+        LinearLayout.LayoutParams wrapParams = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        bar.addView(toggleBtn, wrapParams);
+        bar.addView(viewBtn, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ));
+        bar.addView(settingsBtn, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ));
         return bar;
     }
 
     private TextView createMenuChip(String label) {
         TextView tv = new TextView(this);
         tv.setText(label);
-        tv.setTextSize(13f);
+        tv.setTextSize(12f);
         tv.setTextColor(Color.parseColor("#1E293B"));
-        tv.setPadding(dp(10), dp(4), dp(10), dp(4));
+        tv.setPadding(dp(8), dp(4), dp(8), dp(4));
         return tv;
     }
 
     private void showViewMenu(View anchor) {
         PopupMenu popup = new PopupMenu(this, anchor);
-        popup.getMenu().add(0, 1, 0, "Muat Ulang (Reload)");
+        popup.getMenu().add(0, 1, 0, "Reload (Muat Ulang)");
         popup.getMenu().add(0, 2, 1, "Force Reload (Bersihkan Cache)");
         popup.getMenu().add(0, 3, 2, "Zoom In (+10%)");
         popup.getMenu().add(0, 4, 3, "Zoom Out (-10%)");
@@ -216,8 +244,8 @@ public class MainActivity extends AppCompatActivity {
             + ".primary{background:#059669;color:#fff;}"
             + ".secondary{background:#e2e8f0;color:#1e293b;}"
             + "</style></head><body><div class='card'>"
-            + "<h2>Halaman POS Tidak Tersedia</h2>"
-            + "<p>Periksa koneksi Wi-Fi/LAN atau ubah alamat URL Server POS di menu <b>Settings</b>.</p>"
+            + "<h2>Koneksi Terputus / URL Tidak Dapat Diakses</h2>"
+            + "<p>Gagal memuat URL POS. Periksa koneksi jaringan atau sesuaikan alamat URL di menu <b>Settings</b>.</p>"
             + "<div class='url'>" + safeUrl + "</div>"
             + "<p style='font-size:12px;color:#94a3b8;'>Detail: " + safeReason + "</p>"
             + "<div class='actions'>"

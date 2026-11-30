@@ -20,6 +20,7 @@ import android.text.InputType;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import android.widget.ArrayAdapter;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -29,12 +30,15 @@ import android.widget.Toast;
 
 import androidx.appcompat.app.AlertDialog;
 
+import org.json.JSONObject;
+
 import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -49,7 +53,13 @@ public class EscPosPrinterBridge {
     private static final String KEY_LAN_IP = "lan_ip";
     private static final String KEY_LAN_PORT = "lan_port";
     private static final String KEY_SERVER_URL = "server_url";
-    private static final String DEFAULT_SERVER_URL = "https://pos.toserbaselamat.id";
+    private static final String KEY_PRINT_MODE = "print_mode"; // TEXT | GRAPHIC
+    private static final String KEY_RECEIPT_TYPE = "receipt_type"; // 1 | 2
+    private static final String KEY_COLUMNS = "columns";
+    private static final String KEY_FEED_LINES = "feed_lines";
+    private static final String KEY_AUTO_PRINT = "auto_print";
+
+    private static final String DEFAULT_SERVER_URL = "https://poskasir.toserbaselamat.id";
     private static final UUID SPP_UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
     private static final String ACTION_USB_PERMISSION = "id.toserbaselamat.poskasir.USB_PERMISSION";
 
@@ -65,7 +75,35 @@ public class EscPosPrinterBridge {
     }
 
     public String getServerUrl() {
-        return prefs.getString(KEY_SERVER_URL, DEFAULT_SERVER_URL);
+        String saved = prefs.getString(KEY_SERVER_URL, DEFAULT_SERVER_URL);
+        if (saved == null || saved.isEmpty() || "https://pos.toserbaselamat.id".equals(saved)) {
+            prefs.edit().putString(KEY_SERVER_URL, DEFAULT_SERVER_URL).apply();
+            return DEFAULT_SERVER_URL;
+        }
+        return saved;
+    }
+
+    public String getPosPrinterSettingsJson() {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("autoPrint", prefs.getBoolean(KEY_AUTO_PRINT, true));
+            obj.put("printMode", prefs.getString(KEY_PRINT_MODE, "TEXT"));
+            obj.put("receiptType", prefs.getInt(KEY_RECEIPT_TYPE, 1));
+            obj.put("columns", prefs.getInt(KEY_COLUMNS, 32));
+            obj.put("feedLines", prefs.getInt(KEY_FEED_LINES, 4));
+            obj.put("printerName", prefs.getString(KEY_BT_NAME, ""));
+            return obj.toString();
+        } catch (Exception e) {
+            return "{\"autoPrint\":true,\"printMode\":\"TEXT\",\"receiptType\":1,\"columns\":32,\"feedLines\":4}";
+        }
+    }
+
+    public void syncSettingsToWebView() {
+        final String json = getPosPrinterSettingsJson();
+        webView.post(() -> webView.evaluateJavascript(
+            "try { localStorage.setItem('pos_printer_settings', JSON.stringify(" + json + ")); } catch(e) {}",
+            null
+        ));
     }
 
     @JavascriptInterface
@@ -94,10 +132,34 @@ public class EscPosPrinterBridge {
     public boolean printRaw(String rawText) {
         executor.execute(() -> {
             try {
+                String finalText = rawText != null ? rawText : "";
+                int receiptType = prefs.getInt(KEY_RECEIPT_TYPE, 1);
+
+                // Match Desktop POS receiptType == 2 (Hemat / Header di Bawah)
+                if (receiptType == 2 && !finalText.isEmpty()) {
+                    String[] lines = finalText.split("\\r?\\n");
+                    int dividerIndex = -1;
+                    for (int i = 0; i < Math.min(15, lines.length); i++) {
+                        if (lines[i].startsWith("---")) {
+                            dividerIndex = i;
+                            break;
+                        }
+                    }
+                    if (dividerIndex != -1 && !lines[0].startsWith("Kasir:") && !lines[0].contains("*** COPY")) {
+                        List<String> header = Arrays.asList(Arrays.copyOfRange(lines, 0, dividerIndex + 1));
+                        List<String> body = new ArrayList<>(Arrays.asList(Arrays.copyOfRange(lines, dividerIndex + 1, lines.length)));
+                        while (!body.isEmpty() && body.get(body.size() - 1).trim().isEmpty()) {
+                            body.remove(body.size() - 1);
+                        }
+                        String feed = "\n \n \n \n \n \n";
+                        finalText = joinLines(body) + feed + joinLines(header) + "\n.\n";
+                    }
+                }
+
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
                 out.write(new byte[]{0x1B, 0x40}); // ESC @ Init
-                if (rawText != null && !rawText.isEmpty()) {
-                    out.write(rawText.getBytes(StandardCharsets.UTF_8));
+                if (!finalText.isEmpty()) {
+                    out.write(finalText.getBytes(StandardCharsets.UTF_8));
                 }
                 out.write(new byte[]{0x0A, 0x0A, 0x0A});
                 out.write(new byte[]{0x1D, 0x56, 0x42, 0x00}); // GS V 66 0 Partial Cut
@@ -107,6 +169,15 @@ public class EscPosPrinterBridge {
             }
         });
         return true;
+    }
+
+    private String joinLines(List<String> lines) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < lines.size(); i++) {
+            if (i > 0) sb.append('\n');
+            sb.append(lines.get(i));
+        }
+        return sb.toString();
     }
 
     @JavascriptInterface
@@ -121,8 +192,19 @@ public class EscPosPrinterBridge {
         int pad = (int) (18 * activity.getResources().getDisplayMetrics().density);
         layout.setPadding(pad, pad, pad, pad);
 
+        // 1. URL Server POS
+        TextView urlLabel = new TextView(activity);
+        urlLabel.setText("URL POS Kasir:");
+        layout.addView(urlLabel);
+
+        EditText urlInput = new EditText(activity);
+        urlInput.setHint("https://poskasir.toserbaselamat.id");
+        urlInput.setText(getServerUrl());
+        layout.addView(urlInput);
+
+        // 2. Metode Koneksi Printer
         TextView modeLabel = new TextView(activity);
-        modeLabel.setText("Metode Koneksi Printer (RJ11 Laci Kasir):");
+        modeLabel.setText("\nMetode Koneksi Printer (RJ11 Laci Kasir):");
         layout.addView(modeLabel);
 
         Spinner modeSpinner = new Spinner(activity);
@@ -134,9 +216,9 @@ public class EscPosPrinterBridge {
         }
         layout.addView(modeSpinner);
 
-        // Paired Bluetooth selector
+        // 3. Paired Bluetooth selector
         TextView btLabel = new TextView(activity);
-        btLabel.setText("\nPrinter Bluetooth Terpasang (Paired):");
+        btLabel.setText("\nPilih Printer Bluetooth (Paired):");
         layout.addView(btLabel);
 
         List<String> btLabels = new ArrayList<>();
@@ -168,9 +250,9 @@ public class EscPosPrinterBridge {
         }
         layout.addView(btSpinner);
 
-        // LAN IP & Port
+        // 4. LAN IP & Port
         TextView lanLabel = new TextView(activity);
-        lanLabel.setText("\nIP Printer LAN/Wi-Fi (Port 9100):");
+        lanLabel.setText("\nIP & Port Printer LAN/Wi-Fi (jika pakai LAN):");
         layout.addView(lanLabel);
 
         EditText ipInput = new EditText(activity);
@@ -184,30 +266,75 @@ public class EscPosPrinterBridge {
         portInput.setText(String.valueOf(prefs.getInt(KEY_LAN_PORT, 9100)));
         layout.addView(portInput);
 
-        // Server URL
-        TextView urlLabel = new TextView(activity);
-        urlLabel.setText("\nURL Server POS:");
-        layout.addView(urlLabel);
+        // 5. Mode Cetak (TEXT / GRAPHIC)
+        TextView printModeLabel = new TextView(activity);
+        printModeLabel.setText("\nMode Cetak:");
+        layout.addView(printModeLabel);
 
-        EditText urlInput = new EditText(activity);
-        urlInput.setText(getServerUrl());
-        layout.addView(urlInput);
+        Spinner printModeSpinner = new Spinner(activity);
+        String[] printModeLabels = {"Teks (Cepat - ESC/POS & Buka Laci)", "Grafis (Preview Browser)"};
+        String[] printModeValues = {"TEXT", "GRAPHIC"};
+        printModeSpinner.setAdapter(new ArrayAdapter<>(activity, android.R.layout.simple_spinner_dropdown_item, printModeLabels));
+        if ("GRAPHIC".equals(prefs.getString(KEY_PRINT_MODE, "TEXT"))) {
+            printModeSpinner.setSelection(1);
+        }
+        layout.addView(printModeSpinner);
+
+        // 6. Format Struk (Header di Atas / Header di Bawah)
+        TextView receiptTypeLabel = new TextView(activity);
+        receiptTypeLabel.setText("\nFormat Struk (Posisi Header):");
+        layout.addView(receiptTypeLabel);
+
+        Spinner receiptTypeSpinner = new Spinner(activity);
+        String[] receiptTypeLabels = {"Standar (Header di Atas)", "Hemat (Header di Bawah)"};
+        receiptTypeSpinner.setAdapter(new ArrayAdapter<>(activity, android.R.layout.simple_spinner_dropdown_item, receiptTypeLabels));
+        if (prefs.getInt(KEY_RECEIPT_TYPE, 1) == 2) {
+            receiptTypeSpinner.setSelection(1);
+        }
+        layout.addView(receiptTypeSpinner);
+
+        // 7. Lebar Kolom & Feed Kertas
+        TextView colLabel = new TextView(activity);
+        colLabel.setText("\nLebar (Kolom, misal 32 atau 40):");
+        layout.addView(colLabel);
+
+        EditText colInput = new EditText(activity);
+        colInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        colInput.setText(String.valueOf(prefs.getInt(KEY_COLUMNS, 32)));
+        layout.addView(colInput);
+
+        TextView feedLabel = new TextView(activity);
+        feedLabel.setText("\nFeed Kertas (Baris Kosong Bawah):");
+        layout.addView(feedLabel);
+
+        EditText feedInput = new EditText(activity);
+        feedInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        feedInput.setText(String.valueOf(prefs.getInt(KEY_FEED_LINES, 4)));
+        layout.addView(feedInput);
+
+        // 8. Cetak Langsung (Tanpa Preview)
+        CheckBox autoPrintCheck = new CheckBox(activity);
+        autoPrintCheck.setText("Cetak Langsung (Tanpa Preview)");
+        autoPrintCheck.setChecked(prefs.getBoolean(KEY_AUTO_PRINT, true));
+        layout.addView(autoPrintCheck);
 
         ScrollView scroll = new ScrollView(activity);
         scroll.addView(layout);
 
         new AlertDialog.Builder(activity)
-            .setTitle("Settings URL & Printer RJ11")
+            .setTitle("Pengaturan POS & Printer")
             .setView(scroll)
-            .setPositiveButton("Simpan", (d, w) -> {
+            .setPositiveButton("Simpan & Jalankan", (d, w) -> {
                 String selMode = modes[modeSpinner.getSelectedItemPosition()];
                 int btPos = btSpinner.getSelectedItemPosition();
                 String selAddr = btPos >= 0 && btPos < btAddrs.size() ? btAddrs.get(btPos) : "";
                 String selName = btPos >= 0 && btPos < btLabels.size() ? btLabels.get(btPos) : "";
-                int port = 9100;
-                try {
-                    port = Integer.parseInt(portInput.getText().toString().trim());
-                } catch (NumberFormatException ignored) {}
+                int port = parseIntSafe(portInput.getText().toString(), 9100);
+                int cols = parseIntSafe(colInput.getText().toString(), 32);
+                int feed = parseIntSafe(feedInput.getText().toString(), 4);
+                String pMode = printModeValues[printModeSpinner.getSelectedItemPosition()];
+                int rType = receiptTypeSpinner.getSelectedItemPosition() == 1 ? 2 : 1;
+                boolean autoP = autoPrintCheck.isChecked();
 
                 String newUrl = normalizeUrl(urlInput.getText().toString().trim());
                 boolean urlChanged = !newUrl.equals(getServerUrl());
@@ -219,8 +346,14 @@ public class EscPosPrinterBridge {
                     .putString(KEY_LAN_IP, ipInput.getText().toString().trim())
                     .putInt(KEY_LAN_PORT, port)
                     .putString(KEY_SERVER_URL, newUrl)
+                    .putString(KEY_PRINT_MODE, pMode)
+                    .putInt(KEY_RECEIPT_TYPE, rType)
+                    .putInt(KEY_COLUMNS, cols)
+                    .putInt(KEY_FEED_LINES, feed)
+                    .putBoolean(KEY_AUTO_PRINT, autoP)
                     .apply();
 
+                syncSettingsToWebView();
                 showToast("Pengaturan tersimpan (" + selMode + ")");
                 String currentWebUrl = webView.getUrl();
                 if (urlChanged || currentWebUrl == null || currentWebUrl.startsWith("about:") || currentWebUrl.startsWith("data:")) {
@@ -228,14 +361,11 @@ public class EscPosPrinterBridge {
                     webView.post(() -> webView.loadUrl(finalUrl));
                 }
             })
-            .setNeutralButton("Test Print & Buka Laci", (d, w) -> {
+            .setNeutralButton("Test Print & Laci", (d, w) -> {
                 String selMode = modes[modeSpinner.getSelectedItemPosition()];
                 int btPos = btSpinner.getSelectedItemPosition();
                 String selAddr = btPos >= 0 && btPos < btAddrs.size() ? btAddrs.get(btPos) : "";
-                int port = 9100;
-                try {
-                    port = Integer.parseInt(portInput.getText().toString().trim());
-                } catch (NumberFormatException ignored) {}
+                int port = parseIntSafe(portInput.getText().toString(), 9100);
 
                 prefs.edit()
                     .putString(KEY_MODE, selMode)
@@ -249,6 +379,14 @@ public class EscPosPrinterBridge {
             })
             .setNegativeButton("Tutup", null)
             .show();
+    }
+
+    private int parseIntSafe(String raw, int fallback) {
+        try {
+            return Integer.parseInt(raw.trim());
+        } catch (Exception e) {
+            return fallback;
+        }
     }
 
     private void sendBytes(byte[] data) throws Exception {
@@ -274,7 +412,7 @@ public class EscPosPrinterBridge {
         }
         BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
         if (adapter == null || !adapter.isEnabled()) {
-            throw new IllegalStateException("Bluetooth tablet belum aktif.");
+            throw new IllegalStateException("Bluetooth perangkat belum aktif.");
         }
         BluetoothDevice device = adapter.getRemoteDevice(addr);
         try (BluetoothSocket socket = device.createRfcommSocketToServiceRecord(SPP_UUID)) {
