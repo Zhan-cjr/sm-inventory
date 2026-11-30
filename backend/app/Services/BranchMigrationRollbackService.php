@@ -104,17 +104,21 @@ class BranchMigrationRollbackService
 
             // 2. Restore pre-existing branch stocks to their exact pre-migration state
             foreach ($stocksToRestore as $stockId => $prev) {
+                $updateData = [
+                    'quantity_on_hand' => (int) ($prev['quantity_on_hand'] ?? 0),
+                    'cost_price' => $prev['cost_price'] ?? 0,
+                    'cost_price_tax' => $prev['cost_price_tax'] ?? 0,
+                    'selling_price' => $prev['selling_price'] ?? 0,
+                    'harga_jual_1' => $prev['harga_jual_1'] ?? 0,
+                    'margin_gol_1' => $prev['margin_gol_1'] ?? 0,
+                    'updated_at' => now(),
+                ];
+                if (array_key_exists('is_active', $prev)) {
+                    $updateData['is_active'] = (bool) $prev['is_active'];
+                }
                 $updated = DB::table('stocks')
                     ->where('id', $stockId)
-                    ->update([
-                        'quantity_on_hand' => (int) ($prev['quantity_on_hand'] ?? 0),
-                        'cost_price' => $prev['cost_price'] ?? 0,
-                        'cost_price_tax' => $prev['cost_price_tax'] ?? 0,
-                        'selling_price' => $prev['selling_price'] ?? 0,
-                        'harga_jual_1' => $prev['harga_jual_1'] ?? 0,
-                        'margin_gol_1' => $prev['margin_gol_1'] ?? 0,
-                        'updated_at' => now(),
-                    ]);
+                    ->update($updateData);
                 $stats['restored_stocks'] += $updated;
             }
 

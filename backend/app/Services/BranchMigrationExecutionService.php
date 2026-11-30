@@ -103,6 +103,12 @@ class BranchMigrationExecutionService
     protected function handleMergeOrUpdateStock(BranchMigration $migration, BranchMigrationItem $item, string $effectiveAction): array
     {
         $product = Product::findOrFail($item->matched_product_id);
+        $reactivatedProduct = false;
+        if (!$product->is_active) {
+            $product->is_active = true;
+            $product->save();
+            $reactivatedProduct = true;
+        }
 
         $stock = Stock::firstOrNew([
             'branch_id' => $migration->branch_id,
@@ -117,12 +123,14 @@ class BranchMigrationExecutionService
             'selling_price' => $stock->selling_price,
             'harga_jual_1' => $stock->harga_jual_1,
             'margin_gol_1' => $stock->margin_gol_1,
+            'is_active' => (bool) $stock->is_active,
         ] : null;
 
         $cost = (float) $item->raw_cost_price;
         $costTax = (float) ($item->raw_cost_price_tax ?? 0) > 0 ? (float) $item->raw_cost_price_tax : $cost;
         $sellingPrice = (float) $item->raw_selling_price;
 
+        $stock->is_active = true;
         $stock->quantity_on_hand = (int) round((float) $item->raw_stock_qty);
         if ($sellingPrice > 0) {
             $stock->selling_price = $sellingPrice;
@@ -174,6 +182,7 @@ class BranchMigrationExecutionService
         return [
             'action_taken' => $effectiveAction,
             'created_product_id' => null,
+            'reactivated_product_id' => $reactivatedProduct ? $product->id : null,
             'stock_id' => $stock->id,
             'stock_was_created' => $stockWasCreated,
             'prev_stock' => $prevStock,

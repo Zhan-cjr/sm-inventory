@@ -74,6 +74,7 @@ class CreateListingProduk extends CreateRecord
                 $existing->metadata = $meta;
                 $existing->product_listing_id = $record->id;
                 $existing->listing_status = 'TRIAL';
+                $existing->is_active = true;
                 $existing->saveQuietly();
             }
         }
@@ -94,14 +95,15 @@ class CreateListingProduk extends CreateRecord
                 'supplier_id' => $record->supplier_id,
                 'supplier_division_id' => $record->supplier_division_id,
                 'listing_status' => 'TRIAL',
+                'is_active' => true,
                 'trial_start_date' => $record->trial_start_date,
                 'trial_end_date' => $record->trial_end_date,
                 'allowed_branch_ids' => $branchIds,
             ]);
 
-            // Buat record Stock untuk setiap cabang pilot
+            // Buat atau aktifkan kembali record Stock untuk setiap cabang pilot
             foreach ($branchIds as $branchId) {
-                Stock::firstOrCreate(
+                $stock = Stock::firstOrCreate(
                     [
                         'branch_id' => $branchId,
                         'product_id' => $product->id,
@@ -120,6 +122,9 @@ class CreateListingProduk extends CreateRecord
                         'updated_at' => $now,
                     ]
                 );
+                if (!$stock->is_active) {
+                    $stock->update(['is_active' => true]);
+                }
             }
         }
 

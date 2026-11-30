@@ -77,6 +77,7 @@ class EditListingProduk extends EditRecord
                 $existing->metadata = $meta;
                 $existing->product_listing_id = $record->id;
                 $existing->listing_status = 'TRIAL';
+                $existing->is_active = true;
                 $existing->saveQuietly();
             }
         }
@@ -96,13 +97,14 @@ class EditListingProduk extends EditRecord
                 'organization_id' => $record->organization_id,
                 'supplier_id' => $record->supplier_id,
                 'supplier_division_id' => $record->supplier_division_id,
+                'is_active' => true,
                 'trial_start_date' => $record->trial_start_date,
                 'trial_end_date' => $record->trial_end_date,
                 'allowed_branch_ids' => $branchIds,
             ]);
 
             foreach ($branchIds as $branchId) {
-                Stock::firstOrCreate(
+                $stock = Stock::firstOrCreate(
                     [
                         'branch_id' => $branchId,
                         'product_id' => $product->id,
@@ -121,6 +123,9 @@ class EditListingProduk extends EditRecord
                         'updated_at' => $now,
                     ]
                 );
+                if (!$stock->is_active) {
+                    $stock->update(['is_active' => true]);
+                }
             }
         }
 
