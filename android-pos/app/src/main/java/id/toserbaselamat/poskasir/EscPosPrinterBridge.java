@@ -22,6 +22,7 @@ import android.webkit.WebView;
 import android.widget.ArrayAdapter;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -192,9 +193,12 @@ public class EscPosPrinterBridge {
         urlInput.setText(getServerUrl());
         layout.addView(urlInput);
 
+        ScrollView scroll = new ScrollView(activity);
+        scroll.addView(layout);
+
         new AlertDialog.Builder(activity)
-            .setTitle("Pengaturan Printer & Laci RJ11")
-            .setView(layout)
+            .setTitle("Settings URL & Printer RJ11")
+            .setView(scroll)
             .setPositiveButton("Simpan", (d, w) -> {
                 String selMode = modes[modeSpinner.getSelectedItemPosition()];
                 int btPos = btSpinner.getSelectedItemPosition();
@@ -205,8 +209,7 @@ public class EscPosPrinterBridge {
                     port = Integer.parseInt(portInput.getText().toString().trim());
                 } catch (NumberFormatException ignored) {}
 
-                String newUrl = urlInput.getText().toString().trim();
-                if (newUrl.isEmpty()) newUrl = DEFAULT_SERVER_URL;
+                String newUrl = normalizeUrl(urlInput.getText().toString().trim());
                 boolean urlChanged = !newUrl.equals(getServerUrl());
 
                 prefs.edit()
@@ -218,8 +221,9 @@ public class EscPosPrinterBridge {
                     .putString(KEY_SERVER_URL, newUrl)
                     .apply();
 
-                showToast("Pengaturan printer tersimpan (" + selMode + ")");
-                if (urlChanged) {
+                showToast("Pengaturan tersimpan (" + selMode + ")");
+                String currentWebUrl = webView.getUrl();
+                if (urlChanged || currentWebUrl == null || currentWebUrl.startsWith("about:") || currentWebUrl.startsWith("data:")) {
                     String finalUrl = newUrl;
                     webView.post(() -> webView.loadUrl(finalUrl));
                 }
@@ -344,6 +348,15 @@ public class EscPosPrinterBridge {
             conn.releaseInterface(targetIntf);
             conn.close();
         }
+    }
+
+    private String normalizeUrl(String raw) {
+        if (raw == null || raw.isEmpty()) return DEFAULT_SERVER_URL;
+        if (raw.startsWith("http://") || raw.startsWith("https://")) return raw;
+        if (raw.startsWith("192.168.") || raw.startsWith("10.") || raw.startsWith("172.") || raw.startsWith("localhost")) {
+            return "http://" + raw;
+        }
+        return "https://" + raw;
     }
 
     private void showToast(String msg) {

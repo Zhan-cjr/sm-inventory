@@ -3,14 +3,23 @@ package id.toserbaselamat.poskasir;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.Gravity;
 import android.view.View;
 import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.PopupMenu;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.activity.OnBackPressedCallback;
@@ -27,14 +36,19 @@ public class MainActivity extends AppCompatActivity {
     private static final int PERMISSION_REQUEST_CODE = 1001;
     private WebView webView;
     private EscPosPrinterBridge printerBridge;
+    private int currentZoomPercent = 100;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        FrameLayout root = new FrameLayout(this);
         webView = new WebView(this);
-        setContentView(webView);
+        root.addView(webView, new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        ));
 
         printerBridge = new EscPosPrinterBridge(this, webView);
 
@@ -46,14 +60,29 @@ public class MainActivity extends AppCompatActivity {
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setUseWideViewPort(true);
         settings.setLoadWithOverviewMode(true);
+        settings.setSupportZoom(true);
+        settings.setBuiltInZoomControls(true);
+        settings.setDisplayZoomControls(false);
         settings.setUserAgentString(settings.getUserAgentString() + " SM-POS-Android/1.0");
 
         webView.addJavascriptInterface(printerBridge, "androidPOS");
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request != null && request.isForMainFrame()) {
+                    String desc = error != null && error.getDescription() != null
+                        ? error.getDescription().toString()
+                        : "Koneksi gagal";
+                    showErrorPage(request.getUrl().toString(), desc);
+                }
+            }
+
+            @Override
             public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
-                Toast.makeText(MainActivity.this, "Koneksi gagal: " + description, Toast.LENGTH_SHORT).show();
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+                    showErrorPage(failingUrl, description);
+                }
             }
         });
 
@@ -63,6 +92,19 @@ public class MainActivity extends AppCompatActivity {
                 runOnUiThread(() -> request.grant(request.getResources()));
             }
         });
+
+        // Top-left floating View | Settings bar (replaces Desktop Alt menu for tablet touchscreen)
+        LinearLayout topBar = createTopMenuBar();
+        FrameLayout.LayoutParams barParams = new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT
+        );
+        barParams.gravity = Gravity.TOP | Gravity.START;
+        int margin = dp(8);
+        barParams.setMargins(margin, margin, margin, margin);
+        root.addView(topBar, barParams);
+
+        setContentView(root);
 
         requestRuntimePermissions();
         webView.loadUrl(printerBridge.getServerUrl());
@@ -82,6 +124,111 @@ public class MainActivity extends AppCompatActivity {
                 }
             }
         });
+    }
+
+    private LinearLayout createTopMenuBar() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor("#E6FFFFFF"));
+        bg.setCornerRadius(dp(8));
+        bg.setStroke(dp(1), Color.parseColor("#CBD5E1"));
+        bar.setBackground(bg);
+        bar.setElevation(dp(4));
+        bar.setPadding(dp(6), dp(4), dp(6), dp(4));
+
+        TextView viewBtn = createMenuChip("View");
+        viewBtn.setOnClickListener(this::showViewMenu);
+
+        View divider = new View(this);
+        LinearLayout.LayoutParams divParams = new LinearLayout.LayoutParams(dp(1), dp(14));
+        divParams.setMargins(dp(4), 0, dp(4), 0);
+        divider.setBackgroundColor(Color.parseColor("#CBD5E1"));
+
+        TextView settingsBtn = createMenuChip("Settings");
+        settingsBtn.setOnClickListener(v -> printerBridge.openPrinterSettings());
+
+        bar.addView(viewBtn);
+        bar.addView(divider);
+        bar.addView(settingsBtn);
+        return bar;
+    }
+
+    private TextView createMenuChip(String label) {
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        tv.setTextSize(13f);
+        tv.setTextColor(Color.parseColor("#1E293B"));
+        tv.setPadding(dp(10), dp(4), dp(10), dp(4));
+        return tv;
+    }
+
+    private void showViewMenu(View anchor) {
+        PopupMenu popup = new PopupMenu(this, anchor);
+        popup.getMenu().add(0, 1, 0, "Muat Ulang (Reload)");
+        popup.getMenu().add(0, 2, 1, "Force Reload (Bersihkan Cache)");
+        popup.getMenu().add(0, 3, 2, "Zoom In (+10%)");
+        popup.getMenu().add(0, 4, 3, "Zoom Out (-10%)");
+        popup.getMenu().add(0, 5, 4, "Reset Zoom (100%)");
+        popup.setOnMenuItemClickListener(item -> {
+            switch (item.getItemId()) {
+                case 1:
+                    webView.loadUrl(printerBridge.getServerUrl());
+                    return true;
+                case 2:
+                    webView.clearCache(true);
+                    webView.loadUrl(printerBridge.getServerUrl());
+                    Toast.makeText(this, "Cache dibersihkan & dimuat ulang", Toast.LENGTH_SHORT).show();
+                    return true;
+                case 3:
+                    currentZoomPercent = Math.min(200, currentZoomPercent + 10);
+                    webView.getSettings().setTextZoom(currentZoomPercent);
+                    return true;
+                case 4:
+                    currentZoomPercent = Math.max(60, currentZoomPercent - 10);
+                    webView.getSettings().setTextZoom(currentZoomPercent);
+                    return true;
+                case 5:
+                    currentZoomPercent = 100;
+                    webView.getSettings().setTextZoom(100);
+                    return true;
+                default:
+                    return false;
+            }
+        });
+        popup.show();
+    }
+
+    private void showErrorPage(String failingUrl, String reason) {
+        String safeUrl = failingUrl != null ? failingUrl.replace("<", "&lt;") : printerBridge.getServerUrl();
+        String safeReason = reason != null ? reason.replace("<", "&lt;") : "Tidak dapat terhubung ke server";
+        String html = "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>"
+            + "<style>"
+            + "body{font-family:sans-serif;background:#f1f5f9;color:#0f172a;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;box-sizing:border-box;}"
+            + ".card{background:#fff;border-radius:16px;padding:28px;max-width:440px;width:100%;box-shadow:0 10px 25px rgba(0,0,0,.08);text-align:center;}"
+            + "h2{margin:0 0 8px;font-size:20px;color:#0f172a;}"
+            + "p{margin:6px 0;font-size:14px;color:#475569;word-break:break-word;}"
+            + ".url{background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:8px 12px;font-family:monospace;font-size:13px;margin:12px 0;}"
+            + ".actions{display:flex;gap:10px;margin-top:20px;justify-content:center;flex-wrap:wrap;}"
+            + "button{border:none;border-radius:10px;padding:12px 18px;font-size:14px;font-weight:600;cursor:pointer;}"
+            + ".primary{background:#059669;color:#fff;}"
+            + ".secondary{background:#e2e8f0;color:#1e293b;}"
+            + "</style></head><body><div class='card'>"
+            + "<h2>Halaman POS Tidak Tersedia</h2>"
+            + "<p>Periksa koneksi Wi-Fi/LAN atau ubah alamat URL Server POS di menu <b>Settings</b>.</p>"
+            + "<div class='url'>" + safeUrl + "</div>"
+            + "<p style='font-size:12px;color:#94a3b8;'>Detail: " + safeReason + "</p>"
+            + "<div class='actions'>"
+            + "<button class='primary' onclick='window.androidPOS.openPrinterSettings()'>Buka Settings (URL &amp; Printer)</button>"
+            + "<button class='secondary' onclick='window.location.href=\"" + safeUrl + "\"'>Coba Lagi</button>"
+            + "</div></div></body></html>";
+        webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null);
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
     @Override
