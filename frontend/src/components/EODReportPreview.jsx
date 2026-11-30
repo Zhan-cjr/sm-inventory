@@ -1,5 +1,6 @@
 import React from 'react';
 import { Printer, LogOut } from 'lucide-react';
+import { isAndroidPosApp, printNativeRawText } from '../utils/posPrinterBridge';
 
 export const EODReportPreview = ({ eodData, branchSettings, onPrint, onClose }) => {
   if (!eodData) return null;
@@ -157,8 +158,8 @@ export const EODReportPreview = ({ eodData, branchSettings, onPrint, onClose }) 
     const rawText = getReportText() + '\n\n\n\n\n';
     const autoPrintSettings = JSON.parse(localStorage.getItem('pos_printer_settings') || '{}');
     
-    if (window.electronAPI && window.electronAPI.printRaw) {
-      window.electronAPI.printRaw(rawText, autoPrintSettings?.printerName).then(() => {
+    if ((window.electronAPI && window.electronAPI.printRaw) || isAndroidPosApp()) {
+      printNativeRawText(rawText, autoPrintSettings?.printerName).then(() => {
         if (onClose) onClose();
       });
     } else {

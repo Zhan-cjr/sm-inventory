@@ -44,6 +44,22 @@ class PosDevicesTable
                     ->sortable()
                     ->searchable(),
 
+                TextColumn::make('device_mode')
+                    ->label('Jenis Perangkat')
+                    ->badge()
+                    ->color(fn (?string $state): string => match ($state) {
+                        'POS_KASIR' => 'info',
+                        'PWA_ADMIN' => 'warning',
+                        default => 'gray',
+                    })
+                    ->formatStateUsing(fn (?string $state): string => match ($state) {
+                        'POS_KASIR' => 'POS Kasir',
+                        'PWA_ADMIN' => 'PWA Admin (HP)',
+                        'AUTO' => 'Otomatis',
+                        default => 'POS Kasir',
+                    })
+                    ->sortable(),
+
                 TextColumn::make('status')
                     ->label('Status')
                     ->badge()
@@ -90,6 +106,14 @@ class PosDevicesTable
                 SelectFilter::make('branch_id')
                     ->label('Cabang')
                     ->relationship('branch', 'name'),
+
+                SelectFilter::make('device_mode')
+                    ->label('Jenis Perangkat')
+                    ->options([
+                        'POS_KASIR' => 'POS Kasir',
+                        'PWA_ADMIN' => 'PWA Admin (HP)',
+                        'AUTO' => 'Otomatis',
+                    ]),
             ])
             ->actions([
                 // Quick Action: Approve
@@ -99,6 +123,16 @@ class PosDevicesTable
                     ->color('success')
                     ->hidden(fn ($record) => $record->status === 'APPROVED')
                     ->form([
+                        Select::make('device_mode')
+                            ->label('Jenis Perangkat (Mode Akses)')
+                            ->options([
+                                'POS_KASIR' => 'POS Kasir (Desktop / Tablet / APK)',
+                                'PWA_ADMIN' => 'PWA Admin / Mobile (HP)',
+                                'AUTO' => 'Otomatis Deteksi Perangkat',
+                            ])
+                            ->default(fn ($record) => $record->device_mode ?: 'POS_KASIR')
+                            ->required(),
+
                         Select::make('branch_id')
                             ->label('Cabang (Branch)')
                             ->relationship('branch', 'name')
@@ -121,6 +155,7 @@ class PosDevicesTable
                     ->action(function ($record, array $data) {
                         $record->update([
                             'status' => 'APPROVED',
+                            'device_mode' => $data['device_mode'] ?? 'POS_KASIR',
                             'branch_id' => $data['branch_id'],
                             'terminal_id' => $data['terminal_id'],
                             'approved_at' => now(),

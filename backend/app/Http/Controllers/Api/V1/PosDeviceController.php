@@ -13,6 +13,7 @@ class PosDeviceController extends Controller
         $request->validate([
             'device_uuid' => 'required|string',
             'name' => 'nullable|string',
+            'device_mode' => 'nullable|in:POS_KASIR,PWA_ADMIN,AUTO',
         ]);
 
         $deviceUuid = $request->device_uuid;
@@ -26,6 +27,7 @@ class PosDeviceController extends Controller
                 'device_uuid' => $deviceUuid,
                 'name' => $request->name ?: 'Device Baru (Belum Dinamai)',
                 'user_agent' => $userAgent,
+                'device_mode' => $request->input('device_mode', 'AUTO'),
                 'status' => 'PENDING',
             ]);
 
@@ -64,6 +66,7 @@ class PosDeviceController extends Controller
                 'message' => 'Perangkat telah disetujui.',
                 'device_uuid' => $device->device_uuid,
                 'device_name' => $device->name,
+                'device_mode' => $device->device_mode ?: 'POS_KASIR',
                 'branch_id' => $device->branch_id,
                 'branch_name' => $device->branch?->name,
                 'branch_code' => $device->branch?->code,

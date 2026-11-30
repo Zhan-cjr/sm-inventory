@@ -15,6 +15,7 @@ class PosDevice extends Model
         'user_agent',
         'branch_id',
         'terminal_id',
+        'device_mode',
         'status',
         'approved_at',
         'blocked_at'

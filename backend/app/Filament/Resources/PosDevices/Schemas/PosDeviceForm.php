@@ -46,6 +46,16 @@ class PosDeviceForm
                     })
                     ->nullable(),
 
+                Select::make('device_mode')
+                    ->label('Jenis Perangkat (Mode Akses)')
+                    ->options([
+                        'POS_KASIR' => 'POS Kasir (Desktop / Tablet / APK)',
+                        'PWA_ADMIN' => 'PWA Admin / Mobile (HP)',
+                        'AUTO' => 'Otomatis Deteksi Perangkat',
+                    ])
+                    ->required()
+                    ->default('POS_KASIR'),
+
                 Select::make('status')
                     ->label('Status Otorisasi')
                     ->options([

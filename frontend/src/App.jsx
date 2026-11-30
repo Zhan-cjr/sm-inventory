@@ -3,6 +3,7 @@ import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-d
 import { POSTransaction } from './components/POSTransaction';
 import { Login } from './components/Login';
 import { isRealMobileDevice } from './utils/deviceHelper';
+import { isAndroidPosApp } from './utils/posPrinterBridge';
 import './index.css';
 
 // Code splitting (Lazy loading) for non-critical initial chunks
@@ -66,7 +67,8 @@ function App() {
         branchCode: localStorage.getItem('pos_device_branch_code'),
         branchAddress: localStorage.getItem('pos_device_branch_address') || '',
         terminalId: localStorage.getItem('pos_device_terminal_id'),
-        terminalName: localStorage.getItem('pos_device_terminal_name')
+        terminalName: localStorage.getItem('pos_device_terminal_name'),
+        deviceMode: localStorage.getItem('pos_device_mode') || 'AUTO'
       };
     }
     return null;
@@ -124,7 +126,8 @@ function App() {
             branchCode: localStorage.getItem('pos_device_branch_code'),
             branchAddress: localStorage.getItem('pos_device_branch_address') || '',
             terminalId: localStorage.getItem('pos_device_terminal_id'),
-            terminalName: localStorage.getItem('pos_device_terminal_name')
+            terminalName: localStorage.getItem('pos_device_terminal_name'),
+            deviceMode: localStorage.getItem('pos_device_mode') || 'AUTO'
           });
           return;
         }
@@ -140,7 +143,8 @@ function App() {
           signal: controller.signal,
           body: JSON.stringify({
             device_uuid: activeUuid,
-            name: 'Kasir ' + (navigator.platform || 'Desktop')
+            name: isAndroidPosApp() ? 'Tablet Kasir Android' : ('Kasir ' + (navigator.platform || 'Desktop')),
+            device_mode: isAndroidPosApp() ? 'POS_KASIR' : 'AUTO'
           })
         });
         clearTimeout(timeoutId);
@@ -154,7 +158,8 @@ function App() {
             branchCode: data.branch_code,
             branchAddress: data.branch_address,
             terminalId: data.terminal_id,
-            terminalName: data.terminal_name
+            terminalName: data.terminal_name,
+            deviceMode: data.device_mode || 'POS_KASIR'
           });
           // Cache in local storage for offline fallback
           localStorage.setItem('pos_device_status', 'APPROVED');
@@ -164,6 +169,7 @@ function App() {
           localStorage.setItem('pos_device_branch_address', data.branch_address || '');
           localStorage.setItem('pos_device_terminal_id', data.terminal_id || '');
           localStorage.setItem('pos_device_terminal_name', data.terminal_name || '');
+          localStorage.setItem('pos_device_mode', data.device_mode || 'POS_KASIR');
         } else if (data.status === 'BLOCKED') {
           setDeviceStatus('blocked');
           localStorage.setItem('pos_device_status', 'BLOCKED');
@@ -185,7 +191,8 @@ function App() {
             branchCode: localStorage.getItem('pos_device_branch_code'),
             branchAddress: localStorage.getItem('pos_device_branch_address') || '',
             terminalId: localStorage.getItem('pos_device_terminal_id'),
-            terminalName: localStorage.getItem('pos_device_terminal_name')
+            terminalName: localStorage.getItem('pos_device_terminal_name'),
+            deviceMode: localStorage.getItem('pos_device_mode') || 'AUTO'
           });
         } else if (cachedStatus === 'BLOCKED') {
           setDeviceStatus('blocked');
@@ -411,12 +418,23 @@ function App() {
 
   const canAccessDashboard = isManagerOrAdmin || hasBIAIAuth;
 
+  // Device Authorization mode overrides UA detection:
+  // - POS_KASIR or Android APK POS => force POS Kasir (/pos)
+  // - PWA_ADMIN => force Mobile/PWA Admin (/mobile)
+  // - AUTO => fallback to isMobileDevice heuristic
+  const effectiveDeviceMode = isAndroidPosApp()
+    ? 'POS_KASIR'
+    : (deviceInfo?.deviceMode || 'AUTO');
+  const shouldOpenMobilePwa =
+    effectiveDeviceMode === 'PWA_ADMIN' ||
+    (effectiveDeviceMode === 'AUTO' && isMobileDevice);
+
   return (
     <Router>
       <Suspense fallback={<PageLoader />}>
         <Routes>
           <Route path="/" element={
-            isMobileDevice ? (
+            shouldOpenMobilePwa ? (
               <Navigate to="/mobile" replace />
             ) : (
               user.can_access_pos ? (
@@ -434,7 +452,7 @@ function App() {
           } />
 
           <Route path="/pos" element={
-            isMobileDevice ? <Navigate to="/mobile" replace /> : (user.can_access_pos ? (
+            shouldOpenMobilePwa ? <Navigate to="/mobile" replace /> : (user.can_access_pos ? (
               <div className="app-container">
                 <POSTransaction
                   branchId={deviceInfo?.branchId || user.branch_id}

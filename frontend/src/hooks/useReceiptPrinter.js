@@ -1,5 +1,6 @@
 import { useEffect, useRef, useCallback } from 'react';
 import { generateRawTextReceipt } from '../utils/receiptThermalFormatter';
+import { openNativeCashDrawer, printNativeRawText, isAndroidPosApp } from '../utils/posPrinterBridge';
 
 /**
  * Custom hook to manage thermal/graphic receipt printing across
@@ -39,26 +40,37 @@ export function useReceiptPrinter({
       const receiptHtml = receiptEl.outerHTML;
       const fullHtml = `<html><head><style>${css}</style></head><body style="background: white;">${receiptHtml}</body></html>`;
 
-      if (!isReprint && window.electronAPI.openCashDrawer) {
-        window.electronAPI.openCashDrawer(autoPrintSettings?.printerName).catch(e => console.error(e));
+      if (!isReprint) {
+        openNativeCashDrawer(autoPrintSettings?.printerName).catch(e => console.error(e));
       }
       window.electronAPI.silentPrint(fullHtml, autoPrintSettings?.printerName);
       if (onClose) onClose();
+    } else if (isAndroidPosApp()) {
+      // Android APK POS always prints ESC/POS raw text + opens RJ11 cash drawer directly
+      const printCols = autoPrintSettings?.columns || 32;
+      const feedLines = autoPrintSettings?.feedLines ?? 4;
+      const rawText = generateRawTextReceipt(transaction, branchSettings, isHeaderBottom, printCols, feedLines);
+      if (!isReprint) {
+        openNativeCashDrawer().catch(e => console.error(e));
+      }
+      printNativeRawText(rawText).then(() => {
+        if (onClose) onClose();
+      });
     } else {
       if (onPrint) onPrint();
     }
-  }, [isReprint, autoPrintSettings?.printerName, onClose, onPrint]);
+  }, [isReprint, autoPrintSettings?.printerName, autoPrintSettings?.columns, autoPrintSettings?.feedLines, transaction, branchSettings, isHeaderBottom, onClose, onPrint]);
 
   const handlePrintRawText = useCallback(() => {
     const printCols = autoPrintSettings?.columns || 32;
     const feedLines = autoPrintSettings?.feedLines ?? 4;
     const rawText = generateRawTextReceipt(transaction, branchSettings, isHeaderBottom, printCols, feedLines);
 
-    if (window.electronAPI && window.electronAPI.printRaw) {
-      if (!isReprint && window.electronAPI.openCashDrawer) {
-        window.electronAPI.openCashDrawer(autoPrintSettings?.printerName).catch(e => console.error(e));
+    if ((window.electronAPI && window.electronAPI.printRaw) || isAndroidPosApp()) {
+      if (!isReprint) {
+        openNativeCashDrawer(autoPrintSettings?.printerName).catch(e => console.error(e));
       }
-      window.electronAPI.printRaw(rawText, autoPrintSettings?.printerName).then(() => {
+      printNativeRawText(rawText, autoPrintSettings?.printerName).then(() => {
         if (onClose) onClose();
       });
     } else {

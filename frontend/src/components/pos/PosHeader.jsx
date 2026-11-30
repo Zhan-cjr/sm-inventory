@@ -1,6 +1,7 @@
 import React from 'react';
-import { Clock, RefreshCw, Wifi, WifiOff, Settings, Sun, Moon, User, LogOut, AlertTriangle, BarChart3 } from 'lucide-react';
+import { Clock, RefreshCw, Wifi, WifiOff, Settings, Sun, Moon, User, LogOut, AlertTriangle, BarChart3, Printer } from 'lucide-react';
 import LiveClock from './LiveClock';
+import { isAndroidPosApp, openNativePrinterSettings } from '../../utils/posPrinterBridge';
 
 const PosHeader = ({
   orgName,
@@ -111,6 +112,18 @@ const PosHeader = ({
             {isOnline ? 'Online' : 'Offline'}
           </span>
         </div>
+
+        {isAndroidPosApp() && (
+          <button
+            className="btn-icon"
+            onClick={() => openNativePrinterSettings()}
+            title="Pengaturan Printer & Laci Kasir Android"
+            style={{ background: 'rgba(16, 185, 129, 0.14)', color: '#10b981', padding: '4px 8px', borderRadius: '6px', border: '1px solid rgba(16, 185, 129, 0.35)', display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.75rem', fontWeight: 600, cursor: 'pointer' }}
+          >
+            <Printer size={15} />
+            <span>Printer</span>
+          </button>
+        )}
 
         {!window.electronAPI && (
           <button

@@ -8,6 +8,7 @@ import { usePosPayment } from '../hooks/usePosPayment';
 import { usePosPpob } from '../hooks/usePosPpob';
 import { usePosBarcodeSearch } from '../hooks/usePosBarcodeSearch';
 import { DiscountEngine } from '../utils/DiscountEngine';
+import { openNativeCashDrawer } from '../utils/posPrinterBridge';
 import PosModalsContainer from './pos/PosModalsContainer';
 import PosHeader from './pos/PosHeader';
 import PosCartTable from './pos/PosCartTable';
@@ -655,9 +656,7 @@ export const POSTransaction = ({
         });
       },
       btn_kas: () => {
-        if (window.electronAPI && window.electronAPI.openCashDrawer) {
-          window.electronAPI.openCashDrawer(localPrinterSettings?.printerName || 'LPT1').catch(e => console.error(e));
-        }
+        openNativeCashDrawer(localPrinterSettings?.printerName || 'LPT1').catch(e => console.error(e));
         setIsCashMovementModalOpen(true);
       },
       btn_void_item: () => requestAuthorization("VOID", () => updateQuantity(items[items.length - 1]?.productId, 0)),
@@ -686,9 +685,7 @@ export const POSTransaction = ({
       setIsReturnModalOpen: () => requestAuthorization("RETURN", () => setIsReturnModalOpen(true)),
       btn_qty: () => setIsQtyModalOpen(true),
       btn_close_shift: () => {
-        if (window.electronAPI && window.electronAPI.openCashDrawer) {
-          window.electronAPI.openCashDrawer(localPrinterSettings?.printerName || 'LPT1').catch(e => console.error(e));
-        }
+        openNativeCashDrawer(localPrinterSettings?.printerName || 'LPT1').catch(e => console.error(e));
         setIsCloseShiftModalOpen(true);
       },
       btn_reprint_last: () => requestAuthorization("REPRINT_LAST", () => handleReprintLast()),

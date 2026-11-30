@@ -19,6 +19,7 @@ import {
   X,
   LogOut
 } from 'lucide-react';
+import { openNativeCashDrawer } from '../../utils/posPrinterBridge';
 
 const PosActionSidebar = ({
   paymentMethod,
@@ -207,11 +208,7 @@ const PosActionSidebar = ({
         <button
           className="func-btn action"
           onClick={() => {
-            if (window.electronAPI && window.electronAPI.openCashDrawer) {
-              window.electronAPI
-                .openCashDrawer(localPrinterSettings?.printerName || 'LPT1')
-                .catch((e) => console.error(e));
-            }
+            openNativeCashDrawer(localPrinterSettings?.printerName || 'LPT1').catch((e) => console.error(e));
             setIsCashMovementModalOpen(true);
           }}
         >
@@ -309,11 +306,7 @@ const PosActionSidebar = ({
         <button
           className="func-btn secondary"
           onClick={() => {
-            if (window.electronAPI && window.electronAPI.openCashDrawer) {
-              window.electronAPI
-                .openCashDrawer(localPrinterSettings?.printerName || 'LPT1')
-                .catch((e) => console.error(e));
-            }
+            openNativeCashDrawer(localPrinterSettings?.printerName || 'LPT1').catch((e) => console.error(e));
             setIsCloseShiftModalOpen(true);
           }}
         >

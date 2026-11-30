@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { openNativeCashDrawer } from '../utils/posPrinterBridge';
 
 const safeSetItem = (key, value) => {
   try {
@@ -427,9 +428,7 @@ export const usePosShift = ({
       setActiveShift(localShift);
       saveActiveShift(localShift, currentUserId, terminalInfo?.id);
       setIsOpenShiftModalOpen(false);
-      if (window.electronAPI && window.electronAPI.openCashDrawer) {
-        window.electronAPI.openCashDrawer(localPrinterSettings?.printerName || 'LPT1').catch(e => console.error(e));
-      }
+      openNativeCashDrawer(localPrinterSettings?.printerName || 'LPT1').catch(e => console.error(e));
       setAlertMsg({ text: 'Tidak ada koneksi internet. Shift offline dibuka secara lokal.', type: 'info' });
       return;
     }
@@ -472,9 +471,7 @@ export const usePosShift = ({
           setActiveShift(data.shift);
           saveActiveShift(data.shift, currentUserId, terminalInfo?.id);
           setIsOpenShiftModalOpen(false);
-          if (window.electronAPI && window.electronAPI.openCashDrawer) {
-            window.electronAPI.openCashDrawer(localPrinterSettings?.printerName || 'LPT1').catch(e => console.error(e));
-          }
+          openNativeCashDrawer(localPrinterSettings?.printerName || 'LPT1').catch(e => console.error(e));
           setAlertMsg({ text: 'Shift berhasil dibuka. Selamat bertugas!', type: 'success' });
         } else {
           setAlertMsg({ text: data.message || 'Gagal membuka shift.', type: 'error' });
@@ -507,9 +504,7 @@ export const usePosShift = ({
         setActiveShift(localShift);
         saveActiveShift(localShift, currentUserId, terminalInfo?.id);
         setIsOpenShiftModalOpen(false);
-        if (window.electronAPI && window.electronAPI.openCashDrawer) {
-          window.electronAPI.openCashDrawer(localPrinterSettings?.printerName || 'LPT1').catch(e => console.error(e));
-        }
+        openNativeCashDrawer(localPrinterSettings?.printerName || 'LPT1').catch(e => console.error(e));
         setAlertMsg({ text: 'Koneksi server terputus. Shift offline dibuka secara lokal.', type: 'info' });
       })
       .finally(() => {
