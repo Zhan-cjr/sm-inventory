@@ -256,6 +256,17 @@ function App() {
     }
   }, [token, deviceStatus, deviceInfo?.branchId, deviceInfo?.branchName]);
 
+  // Device Authorization mode overrides UA detection:
+  // - POS_KASIR or Android APK POS => force POS Kasir (/pos)
+  // - PWA_ADMIN => force Mobile/PWA Admin (/mobile)
+  // - AUTO => fallback to isMobileDevice heuristic
+  const effectiveDeviceMode = isAndroidPosApp()
+    ? 'POS_KASIR'
+    : (deviceInfo?.deviceMode || 'AUTO');
+  const shouldOpenMobilePwa =
+    effectiveDeviceMode === 'PWA_ADMIN' ||
+    (effectiveDeviceMode === 'AUTO' && isMobileDevice);
+
   const handleLoginSuccess = (newToken, userData) => {
     // Strict Branch verification before setting session
     if (deviceInfo?.branchId && userData.branch_id && userData.branch_id !== deviceInfo.branchId) {
@@ -271,11 +282,10 @@ function App() {
     localStorage.setItem('pos_user', JSON.stringify(userData));
     localStorage.setItem('pos_login_date', todayStr);
 
-    // Reset route according to device: Desktop goes to /pos, Mobile goes to /mobile
-    const isMobile = isRealMobileDevice();
-    if (!isMobile && window.location.pathname.startsWith('/mobile')) {
+    // Reset route according to authorized device_mode (POS_KASIR -> /pos, PWA_ADMIN -> /mobile)
+    if (!shouldOpenMobilePwa && window.location.pathname.startsWith('/mobile')) {
       window.history.replaceState(null, '', '/pos');
-    } else if (isMobile && (window.location.pathname === '/pos' || window.location.pathname === '/')) {
+    } else if (shouldOpenMobilePwa && (window.location.pathname === '/pos' || window.location.pathname === '/')) {
       window.history.replaceState(null, '', '/mobile');
     }
 
@@ -395,7 +405,7 @@ function App() {
   if (!token || !user) {
     return (
       <div className="device-auth-screen">
-        <Login onLoginSuccess={handleLoginSuccess} />
+        <Login onLoginSuccess={handleLoginSuccess} allowMobilePwa={shouldOpenMobilePwa} />
         {deviceError && (
           <div className="device-auth-card" style={{ marginTop: '1.5rem', padding: '1.5rem', maxWidth: '400px' }}>
             <div className="device-auth-error-card">
@@ -417,17 +427,6 @@ function App() {
     user?.custom_authorizations?.includes('APPROVE_STOCK_ADJUSTMENT');
 
   const canAccessDashboard = isManagerOrAdmin || hasBIAIAuth;
-
-  // Device Authorization mode overrides UA detection:
-  // - POS_KASIR or Android APK POS => force POS Kasir (/pos)
-  // - PWA_ADMIN => force Mobile/PWA Admin (/mobile)
-  // - AUTO => fallback to isMobileDevice heuristic
-  const effectiveDeviceMode = isAndroidPosApp()
-    ? 'POS_KASIR'
-    : (deviceInfo?.deviceMode || 'AUTO');
-  const shouldOpenMobilePwa =
-    effectiveDeviceMode === 'PWA_ADMIN' ||
-    (effectiveDeviceMode === 'AUTO' && isMobileDevice);
 
   return (
     <Router>
@@ -476,12 +475,12 @@ function App() {
 
           <Route path="/dashboard" element={
             canAccessDashboard ? (
-              <BIDashboard user={user} authToken={token} onBack={() => { window.location.href = isMobileDevice ? '/mobile' : '/pos'; }} />
+              <BIDashboard user={user} authToken={token} onBack={() => { window.location.href = shouldOpenMobilePwa ? '/mobile' : '/pos'; }} />
             ) : <Navigate to="/pos" replace />
           } />
 
           <Route path="/mobile" element={
-            user ? <MobileLayout user={user} onLogout={handleLogout} /> : <Navigate to="/" replace />
+            !user ? <Navigate to="/" replace /> : (!shouldOpenMobilePwa ? <Navigate to="/pos" replace /> : <MobileLayout user={user} onLogout={handleLogout} />)
           }>
             <Route index element={<Navigate to={(!canAccessDashboard) ? "scanner" : "dashboard"} replace />} />
             <Route path="dashboard" element={(!canAccessDashboard) ? <Navigate to="/mobile/scanner" replace /> : <MobileDashboard user={user} authToken={token} />} />

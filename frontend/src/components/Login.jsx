@@ -1,12 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { isRealMobileDevice } from '../utils/deviceHelper';
 
-export const Login = ({ onLoginSuccess }) => {
+export const Login = ({ onLoginSuccess, allowMobilePwa }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isMobile, setIsMobile] = useState(() => isRealMobileDevice());
+  const canUseMobilePwa = allowMobilePwa !== undefined ? allowMobilePwa : isMobile;
 
   useEffect(() => {
     const handleResize = () => setIsMobile(isRealMobileDevice());
@@ -159,9 +160,9 @@ export const Login = ({ onLoginSuccess }) => {
           <button 
             type="button" 
             className="btn-secondary" 
-            disabled={!isMobile || isLoading}
+            disabled={!canUseMobilePwa || isLoading}
             onClick={() => {
-              if (isMobile) window.location.href = '/mobile';
+              if (canUseMobilePwa) window.location.href = '/mobile';
             }}
             style={{ 
               marginTop: '0.75rem', 
@@ -171,12 +172,12 @@ export const Login = ({ onLoginSuccess }) => {
               alignItems: 'center', 
               justifyContent: 'center', 
               gap: '0.5rem',
-              opacity: isMobile ? 1 : 0.5,
-              cursor: isMobile ? 'pointer' : 'not-allowed',
-              border: isMobile ? '1px solid var(--accent)' : '1px solid var(--border-light)',
-              color: isMobile ? 'var(--accent)' : 'var(--text-muted)'
+              opacity: canUseMobilePwa ? 1 : 0.5,
+              cursor: canUseMobilePwa ? 'pointer' : 'not-allowed',
+              border: canUseMobilePwa ? '1px solid var(--accent)' : '1px solid var(--border-light)',
+              color: canUseMobilePwa ? 'var(--accent)' : 'var(--text-muted)'
             }}
-            title={!isMobile ? "Hanya tersedia di perangkat HP/Mobile" : "Buka versi PWA Mobile"}
+            title={!canUseMobilePwa ? "Perangkat ini diotorisasi khusus untuk POS Kasir" : "Buka versi PWA Mobile"}
           >
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <rect x="5" y="2" width="14" height="20" rx="2" ry="2"></rect>
