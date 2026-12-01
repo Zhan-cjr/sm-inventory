@@ -486,6 +486,20 @@ export const POSTransaction = ({
         }
       });
     }
+
+    const handleNativePrinterSync = () => {
+      try {
+        const synced = JSON.parse(localStorage.getItem('pos_printer_settings') || '{}');
+        if (synced && Object.keys(synced).length > 0) {
+          setLocalPrinterSettings(prev => ({ ...prev, ...synced }));
+        }
+      } catch (e) {
+        // ignore
+      }
+    };
+
+    window.addEventListener('pos_printer_settings_updated', handleNativePrinterSync);
+    return () => window.removeEventListener('pos_printer_settings_updated', handleNativePrinterSync);
   }, []);
 
   useEffect(() => {

@@ -306,6 +306,7 @@ export const PosModalsContainer = ({
         <EODReportPreview
           eodData={eodReportData}
           branchSettings={branchSettings}
+          autoPrintSettings={localPrinterSettings}
           onPrint={() => {}}
           onClose={() => {
             setEodReportData(null);

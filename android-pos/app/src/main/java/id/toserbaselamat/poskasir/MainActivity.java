@@ -121,6 +121,7 @@ public class MainActivity extends AppCompatActivity {
         setContentView(root);
 
         requestRuntimePermissions();
+        printerBridge.ensurePrinterReady();
         webView.loadUrl(printerBridge.getServerUrl());
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
@@ -257,6 +258,22 @@ public class MainActivity extends AppCompatActivity {
 
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (printerBridge != null) {
+            printerBridge.ensurePrinterReady();
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (printerBridge != null) {
+            printerBridge.onDestroy();
+        }
+        super.onDestroy();
     }
 
     @Override
