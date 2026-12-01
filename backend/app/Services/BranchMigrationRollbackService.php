@@ -95,6 +95,14 @@ class BranchMigrationRollbackService
             $addedBarcodesByProduct,
             &$stats
         ) {
+            // 0. Remove Kartu Stok (inventory_logs) entries created by this migration session
+            $docCode = 'MIG-' . strtoupper(substr(str_replace('-', '', (string) $migration->id), 0, 8));
+            DB::table('inventory_logs')
+                ->where('branch_id', $migration->branch_id)
+                ->where('reference_doc_type', 'BRANCH_MIGRATION')
+                ->where('reference_doc_id', $docCode)
+                ->delete();
+
             // 1. Delete newly created branch stocks in fast chunks
             if (!empty($createdStockList)) {
                 foreach (array_chunk($createdStockList, 500) as $chunk) {

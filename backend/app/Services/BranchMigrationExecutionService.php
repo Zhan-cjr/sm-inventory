@@ -4,8 +4,10 @@ namespace App\Services;
 
 use App\Models\BranchMigration;
 use App\Models\BranchMigrationItem;
+use App\Models\InventoryLog;
 use App\Models\Product;
 use App\Models\Stock;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -130,8 +132,11 @@ class BranchMigrationExecutionService
         $costTax = (float) ($item->raw_cost_price_tax ?? 0) > 0 ? (float) $item->raw_cost_price_tax : $cost;
         $sellingPrice = (float) $item->raw_selling_price;
 
+        $qtyBefore = $stockWasCreated ? 0 : (int) ($prevStock['quantity_on_hand'] ?? 0);
+        $qtyAfter = (int) round((float) $item->raw_stock_qty);
+
         $stock->is_active = true;
-        $stock->quantity_on_hand = (int) round((float) $item->raw_stock_qty);
+        $stock->quantity_on_hand = $qtyAfter;
         if ($sellingPrice > 0) {
             $stock->selling_price = $sellingPrice;
             $stock->harga_jual_1 = $sellingPrice;
@@ -145,6 +150,14 @@ class BranchMigrationExecutionService
         }
         $stock->syncCycleFromSupplier($product);
         $stock->saveQuietly();
+
+        $inventoryLogId = $this->recordMigrationInventoryLog(
+            $migration,
+            $product->id,
+            $qtyBefore,
+            $qtyAfter,
+            $stockWasCreated
+        );
 
         $addedBarcode = null;
         $cleanBarcode = trim((string) $item->raw_barcode);
@@ -187,6 +200,7 @@ class BranchMigrationExecutionService
             'stock_was_created' => $stockWasCreated,
             'prev_stock' => $prevStock,
             'added_barcode' => $addedBarcode,
+            'inventory_log_id' => $inventoryLogId,
         ];
     }
 
@@ -250,10 +264,12 @@ class BranchMigrationExecutionService
         $product->is_active = true;
         $product->save();
 
+        $qtyAfter = (int) round((float) $item->raw_stock_qty);
+
         $stock = new Stock();
         $stock->branch_id = $migration->branch_id;
         $stock->product_id = $product->id;
-        $stock->quantity_on_hand = (int) round((float) $item->raw_stock_qty);
+        $stock->quantity_on_hand = $qtyAfter;
         $stock->cost_price = $cost;
         $stock->cost_price_tax = $costTax;
         $stock->selling_price = $sellingPrice;
@@ -262,6 +278,14 @@ class BranchMigrationExecutionService
         $stock->qty_min_gol_1 = 1;
         $stock->syncCycleFromSupplier($product);
         $stock->saveQuietly();
+
+        $inventoryLogId = $this->recordMigrationInventoryLog(
+            $migration,
+            $product->id,
+            0,
+            $qtyAfter,
+            true
+        );
 
         $item->matched_product_id = $product->id;
 
@@ -272,7 +296,41 @@ class BranchMigrationExecutionService
             'stock_was_created' => true,
             'prev_stock' => null,
             'added_barcode' => null,
+            'inventory_log_id' => $inventoryLogId,
         ];
+    }
+
+    protected function recordMigrationInventoryLog(
+        BranchMigration $migration,
+        string $productId,
+        int $qtyBefore,
+        int $qtyAfter,
+        bool $stockWasCreated
+    ): ?string {
+        $change = $qtyAfter - $qtyBefore;
+        if ($stockWasCreated && $qtyAfter === 0) {
+            return null;
+        }
+        if (!$stockWasCreated && $change === 0) {
+            return null;
+        }
+
+        $docCode = 'MIG-' . strtoupper(substr(str_replace('-', '', (string) $migration->id), 0, 8));
+        $log = InventoryLog::create([
+            'branch_id' => $migration->branch_id,
+            'product_id' => $productId,
+            'log_type' => $stockWasCreated ? 'INITIAL_STOCK' : 'ADJUSTMENT',
+            'quantity_before' => $qtyBefore,
+            'quantity_change' => $change,
+            'quantity_after' => $qtyAfter,
+            'reason_code' => 'BRANCH_MIGRATION',
+            'reference_doc_type' => 'BRANCH_MIGRATION',
+            'reference_doc_id' => $docCode,
+            'recorded_by' => Auth::id() ?? $migration->created_by ?? '00000000-0000-0000-0000-000000000000',
+            'notes' => 'Migrasi Cabang (' . ($migration->name ?: $docCode) . ')',
+        ]);
+
+        return $log->id;
     }
 
     protected function clearBranchCaches(?string $branchId): void
