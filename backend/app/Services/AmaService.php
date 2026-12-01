@@ -26,9 +26,14 @@ class AmaService implements PpobProviderInterface
                 'curl' => [
                     CURLOPT_SSL_CIPHER_LIST => 'DEFAULT@SECLEVEL=0',
                     CURLOPT_SSLVERSION => CURL_SSLVERSION_TLSv1_0,
+                    CURLOPT_FRESH_CONNECT => true,
+                    CURLOPT_FORBID_REUSE => true,
+                    CURLOPT_TCP_KEEPALIVE => 1,
+                    CURLOPT_TCP_KEEPIDLE => 10,
+                    CURLOPT_TCP_KEEPINTVL => 5,
                 ],
                 'connect_timeout' => 10,
-                'timeout' => 25,
+                'timeout' => 30,
             ]);
     }
 
@@ -113,19 +118,33 @@ class AmaService implements PpobProviderInterface
             $res = $response->json();
             return $this->mapResponseToStandard($res);
         } catch (\Exception $e) {
-            Log::error("AMA Topup Error for refId {$refId}: " . $e->getMessage());
-            if (str_contains($e->getMessage(), 'timed out') || str_contains($e->getMessage(), 'timeout')) {
+            $errMsg = $e->getMessage();
+            Log::error("AMA Topup Error for refId {$refId}: " . $errMsg);
+
+            // Treat ambiguous post-send network/reset errors as Pending (rc 68)
+            // because AMA may have already received and processed the topup.
+            $lowerErr = strtolower($errMsg);
+            $isAmbiguousNetworkError = str_contains($lowerErr, 'timed out')
+                || str_contains($lowerErr, 'timeout')
+                || str_contains($lowerErr, 'curl error 28')
+                || str_contains($lowerErr, 'curl error 56')
+                || str_contains($lowerErr, 'curl error 52')
+                || str_contains($lowerErr, 'recv failure')
+                || str_contains($lowerErr, 'connection reset by peer')
+                || str_contains($lowerErr, 'empty reply from server');
+
+            if ($isAmbiguousNetworkError) {
                 return [
                     'data' => [
                         'status' => 'Pending',
                         'rc' => '68',
                         'sn' => '',
-                        'message' => 'Transaksi pending (timeout provider), menunggu callback',
+                        'message' => 'Transaksi pending (koneksi provider terputus/timeout saat menunggu balasan), menunggu callback AMA',
                         'price' => 0,
                     ]
                 ];
             }
-            return ['data' => ['status' => 'Gagal', 'message' => 'Exception: ' . $e->getMessage()]];
+            return ['data' => ['status' => 'Gagal', 'message' => 'Exception: ' . $errMsg]];
         }
     }
 
