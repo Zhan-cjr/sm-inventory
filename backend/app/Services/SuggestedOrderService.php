@@ -485,9 +485,14 @@ class SuggestedOrderService
             return $this->branchOnOrderCache[$cacheKey];
         }
 
+        $today = now()->toDateString();
         $query = DB::table('purchase_order_items')
             ->join('purchase_orders', 'purchase_order_items.purchase_order_id', '=', 'purchase_orders.id')
-            ->whereIn('purchase_orders.status', ['approved', 'pending_approval']);
+            ->whereIn('purchase_orders.status', ['approved', 'pending_approval', 'partially_received'])
+            ->where(function ($sub) use ($today) {
+                $sub->whereNull('purchase_orders.expired_date')
+                    ->orWhereDate('purchase_orders.expired_date', '>=', $today);
+            });
 
         if ($branchId) {
             $query->where('purchase_orders.branch_id', $branchId);

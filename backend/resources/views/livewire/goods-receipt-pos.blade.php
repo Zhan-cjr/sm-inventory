@@ -214,7 +214,7 @@
                     </tr>
                     <tr x-show="$wire.payment_method === 'tempo'">
                         <td class="pos-label">Jatuh Tempo</td>
-                        <td><input onfocus="this.select()" type="date" class="pos-input" wire:model="due_date" placeholder="Otomatis dari Supplier"></td>
+                        <td><input onfocus="this.select()" type="date" class="pos-input" wire:model.blur="due_date" placeholder="Otomatis dari Supplier"></td>
                     </tr>
                     <tr>
                         <td class="pos-label">Pilih PO (Opsional)</td>
@@ -235,7 +235,7 @@
                     </tr>
                     <tr>
                         <td class="pos-label">No Faktur Supplier</td>
-                        <td><input onfocus="this.select()" type="text" class="pos-input" wire:model="faktur_supplier" placeholder="Masukkan No Surat Jalan / Faktur..."></td>
+                        <td><input onfocus="this.select()" type="text" class="pos-input" wire:model.blur="faktur_supplier" placeholder="Masukkan No Surat Jalan / Faktur..."></td>
                     </tr>
                     <tr>
                         <td class="pos-label">Upload Bukti Faktur</td>
@@ -372,7 +372,7 @@
                     </tr>
                     <tr>
                         <td class="pos-label">Catatan</td>
-                        <td><input onfocus="this.select()" type="text" class="pos-input" wire:model="notes" placeholder="Catatan tambahan..."></td>
+                        <td><input onfocus="this.select()" type="text" class="pos-input" wire:model.blur="notes" placeholder="Catatan tambahan..."></td>
                     </tr>
                 </table>
             </div>
@@ -610,7 +610,7 @@
                         @endphp
                         <td class="pos-grid-td" style="padding: 0.25rem; {{ ($item['qty_ordered'] > 0 && $item['qty_received'] != $item['qty_ordered']) ? 'background-color: #fee2e2; border-left: 3px solid #ef4444;' : '' }}">
                             <input onfocus="this.select()" type="number" step="any" id="qty-{{ $index }}" class="pos-input pos-grid-input {{ $isQtyDisabled ? 'bg-gray-100 dark:bg-gray-700 cursor-not-allowed opacity-80' : '' }}" style="text-align: right; font-weight: 700; color: {{ ($item['qty_ordered'] > 0 && $item['qty_received'] != $item['qty_ordered']) ? '#ef4444' : '#2563eb' }};" 
-                                   wire:model.lazy="cart.{{ $index }}.qty_received"
+                                   wire:model.blur="cart.{{ $index }}.qty_received"
                                    wire:change="recalculateRow({{ $index }})"
                                    x-on:keydown.space.prevent="openCalc($event)"
                                    title="{{ $isPoBound ? ($canBypassPo ? 'Otorisasi Bypass PO Aktif: Anda dapat mengubah Qty Terima' : 'Qty dikunci dari Cek Gudang / PO. Memerlukan izin Bypass Wajib PO.') : '' }}"
@@ -667,7 +667,7 @@
                         <td class="pos-grid-td dark:bg-gray-800" style="padding: 0.25rem; background-color: #f9fafb;">
                             @if(auth()->user()->hasCustomAuthorization('UPDATE_SELLING_PRICE'))
                                 <input type="number" step="any" class="pos-input pos-grid-input {{ $item['margin_gol_1'] < 0 ? 'text-red-500' : 'text-green-600' }} font-medium" style="text-align: right; width: 100%;" 
-                                       wire:model.lazy="cart.{{ $index }}.margin_gol_1"
+                                       wire:model.blur="cart.{{ $index }}.margin_gol_1"
                                        wire:change="updateRow({{ $index }}, 'margin_gol_1', $event.target.value)"
                                        x-on:keydown.space.prevent="openCalc($event)">
                             @else
@@ -692,7 +692,7 @@
                         <td class="pos-grid-td dark:bg-gray-800" style="padding: 0.25rem; background-color: #f9fafb;">
                             @if(auth()->user()->hasCustomAuthorization('UPDATE_SELLING_PRICE'))
                                 <input type="number" step="any" class="pos-input pos-grid-input {{ ($item['margin_gol_2'] ?? 0) < 0 ? 'text-red-500' : 'text-green-600' }} font-medium" style="text-align: right; width: 100%;" 
-                                       wire:model.lazy="cart.{{ $index }}.margin_gol_2"
+                                       wire:model.blur="cart.{{ $index }}.margin_gol_2"
                                        wire:change="updateRow({{ $index }}, 'margin_gol_2', $event.target.value)"
                                        x-on:keydown.space.prevent="openCalc($event)">
                             @else
@@ -717,7 +717,7 @@
                         <td class="pos-grid-td dark:bg-gray-800" style="padding: 0.25rem; background-color: #f9fafb;">
                             @if(auth()->user()->hasCustomAuthorization('UPDATE_SELLING_PRICE'))
                                 <input type="number" step="any" class="pos-input pos-grid-input {{ ($item['margin_gol_3'] ?? 0) < 0 ? 'text-red-500' : 'text-green-600' }} font-medium" style="text-align: right; width: 100%;" 
-                                       wire:model.lazy="cart.{{ $index }}.margin_gol_3"
+                                       wire:model.blur="cart.{{ $index }}.margin_gol_3"
                                        wire:change="updateRow({{ $index }}, 'margin_gol_3', $event.target.value)"
                                        x-on:keydown.space.prevent="openCalc($event)">
                             @else
@@ -770,7 +770,8 @@
                             @if($enable_edit_total)
                                 <input type="number" step="any" id="subtotal-input-{{ $index }}" 
                                        class="pos-input font-bold" style="text-align: right; width: 100%;" 
-                                       wire:model.lazy="cart.{{ $index }}.subtotal"
+                                       wire:model.blur="cart.{{ $index }}.subtotal"
+                                       wire:change="updateRow({{ $index }}, 'subtotal', $event.target.value)"
                                        onfocus="this.select()"
                                        x-on:keydown.space.prevent="openCalc($event)"
                                        @keydown.arrow-down.prevent="let next = document.getElementById('subtotal-input-{{ $index + 1 }}'); if (next) { next.focus(); $nextTick(() => next.select()); }"

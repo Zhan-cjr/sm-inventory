@@ -11,14 +11,40 @@ trait HasPosDraft
     protected bool $isDraftCleared = false;
     protected bool $isSavingInProgress = false;
 
+    protected function canUsePosDraft(): bool
+    {
+        if (isset($this->readOnly) && $this->readOnly) {
+            return false;
+        }
+
+        if (isset($this->goodsReceipt)) {
+            return strtoupper((string) ($this->goodsReceipt->status ?? '')) === 'DRAFT';
+        }
+
+        if (isset($this->purchaseOrder) || isset($this->purchaseReturn) || isset($this->stockAdjustment)) {
+            return false;
+        }
+
+        return true;
+    }
+
+    protected function getPosDraftScopeSuffix(): string
+    {
+        if (isset($this->goodsReceipt) && !empty($this->goodsReceipt->id)) {
+            return '_gr_' . $this->goodsReceipt->id;
+        }
+
+        return '';
+    }
+
     protected function getPosDraftCacheKey(): string
     {
-        return 'pos_draft_' . static::class . '_' . auth()->id();
+        return 'pos_draft_' . static::class . '_' . auth()->id() . $this->getPosDraftScopeSuffix();
     }
 
     protected function getLastSavedCartCacheKey(): string
     {
-        return 'pos_saved_cart_' . static::class . '_' . auth()->id();
+        return 'pos_saved_cart_' . static::class . '_' . auth()->id() . $this->getPosDraftScopeSuffix();
     }
 
     protected function computeRawCartHash(array $cart): string
@@ -36,8 +62,8 @@ trait HasPosDraft
             return;
         }
 
-        // Don't save draft if we are editing an existing record
-        if (isset($this->purchaseOrder) || isset($this->goodsReceipt) || isset($this->purchaseReturn) || isset($this->stockAdjustment)) {
+        // Don't save draft if editing a finalized/read-only record
+        if (!$this->canUsePosDraft()) {
             return;
         }
 
@@ -121,8 +147,8 @@ trait HasPosDraft
      */
     public function loadDraft()
     {
-        // Only load if not editing an existing record
-        if (isset($this->purchaseOrder) || isset($this->goodsReceipt) || isset($this->purchaseReturn) || isset($this->stockAdjustment)) {
+        // Only load if draft is allowed (new record or DRAFT GoodsReceipt)
+        if (!$this->canUsePosDraft()) {
             return;
         }
 

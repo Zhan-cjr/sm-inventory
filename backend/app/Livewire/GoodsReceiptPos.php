@@ -179,6 +179,11 @@ class GoodsReceiptPos extends Component
                 $this->recalculateRow(count($this->cart) - 1, false);
                 $this->syncRowMargins(count($this->cart) - 1);
             }
+
+            // Restore unsaved auto-draft edits (harga, qty, diskon, faktur, dll.) for DRAFT GoodsReceipt
+            if (!$this->readOnly && strtoupper((string) ($goodsReceipt->status ?? '')) === 'DRAFT') {
+                $this->loadDraft();
+            }
         } else {
             $this->receipt_number = 'AUTO-GENERATED';
             $this->receipt_date = date('Y-m-d');
