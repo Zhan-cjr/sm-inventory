@@ -37,6 +37,19 @@ class StockAuditApiController extends Controller
     }
 
     /**
+     * Cek apakah user berhak memodifikasi sesi sidak (auditor pembuat atau Admin/Super Admin)
+     */
+    protected function canModifyInspection(StockAuditInspection $inspection, $user): bool
+    {
+        if ((string) $inspection->auditor_id === (string) $user->id) {
+            return true;
+        }
+
+        $role = strtoupper((string) ($user->role ?? ''));
+        return in_array($role, ['ADMIN', 'SUPER_ADMIN', 'SUPERADMIN'], true);
+    }
+
+    /**
      * Ambil riwayat / sesi sidak yang sedang aktif di cabang
      */
     public function index(Request $request): JsonResponse
@@ -55,7 +68,18 @@ class StockAuditApiController extends Controller
             ->limit(50)
             ->get();
 
-        return response()->json(['data' => $inspections]);
+        // Cari sesi DRAFT milik user yang sedang login agar tiap user punya sesi sidak masing-masing
+        $myActiveDraft = StockAuditInspection::with(['auditor', 'branch'])
+            ->where('status', 'DRAFT')
+            ->where('auditor_id', $user->id)
+            ->when($branchId && $branchId !== 'all', fn ($q) => $q->where('branch_id', $branchId))
+            ->orderByDesc('created_at')
+            ->first();
+
+        return response()->json([
+            'data'            => $inspections,
+            'active_draft_id' => $myActiveDraft?->id,
+        ]);
     }
 
     /**
@@ -92,7 +116,7 @@ class StockAuditApiController extends Controller
 
         return response()->json([
             'message' => 'Sesi Sidak Audit berhasil dibuat',
-            'data'    => $inspection->load(['items.product', 'auditor']),
+            'data'    => $inspection->load(['items.product', 'items.rack', 'auditor', 'branch']),
         ], 201);
     }
 
@@ -103,7 +127,7 @@ class StockAuditApiController extends Controller
     {
         if ($deny = $this->authorizeAudit($request)) return $deny;
 
-        $inspection = StockAuditInspection::with(['items.product', 'items.rack', 'auditor', 'adjustment'])
+        $inspection = StockAuditInspection::with(['items.product', 'items.rack', 'auditor', 'branch', 'adjustment'])
             ->findOrFail($id);
 
         return response()->json(['data' => $inspection]);
@@ -188,6 +212,9 @@ class StockAuditApiController extends Controller
         if (in_array($inspection->status, ['ADJUSTED', 'CLOSED'])) {
             return response()->json(['error' => 'Sesi sidak ini sudah ditutup.'], 422);
         }
+        if (!$this->canModifyInspection($inspection, $request->user())) {
+            return response()->json(['error' => 'Sesi sidak ini milik auditor lain. Silakan mulai sesi sidak baru Anda sendiri.'], 403);
+        }
 
         $item = $this->service->recordItemCount(
             $inspection,
@@ -217,6 +244,12 @@ class StockAuditApiController extends Controller
         if ($deny = $this->authorizeAudit($request)) return $deny;
 
         $inspection = StockAuditInspection::findOrFail($id);
+        if (in_array($inspection->status, ['ADJUSTED', 'CLOSED'])) {
+            return response()->json(['error' => 'Sesi sidak ini sudah ditutup.'], 422);
+        }
+        if (!$this->canModifyInspection($inspection, $request->user())) {
+            return response()->json(['error' => 'Sesi sidak ini milik auditor lain.'], 403);
+        }
         $this->service->removeItem($inspection, $itemId);
 
         return response()->json([
@@ -248,6 +281,9 @@ class StockAuditApiController extends Controller
         }
 
         $inspection = StockAuditInspection::findOrFail($id);
+        if (!$this->canModifyInspection($inspection, $request->user())) {
+            return response()->json(['error' => 'Sesi sidak ini milik auditor lain.'], 403);
+        }
         $updated = $this->service->finishInspection(
             $inspection,
             $request->action,

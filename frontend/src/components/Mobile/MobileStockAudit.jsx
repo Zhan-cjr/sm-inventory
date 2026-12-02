@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Html5QrcodeScanner } from 'html5-qrcode';
+import { Html5Qrcode } from 'html5-qrcode';
 import { 
   ClipboardCheck, 
   Search, 
@@ -20,7 +20,11 @@ import {
   RotateCcw,
   Sparkles,
   Store,
-  Calendar
+  Calendar,
+  Eye,
+  Zap,
+  ZapOff,
+  User
 } from 'lucide-react';
 
 export function MobileStockAudit({ user, authToken }) {
@@ -50,7 +54,14 @@ export function MobileStockAudit({ user, authToken }) {
   const [searchResults, setSearchResults] = useState([]);
   const [searching, setSearching] = useState(false);
   const [isCameraActive, setIsCameraActive] = useState(false);
+  const [cameraPaused, setCameraPaused] = useState(false);
+  const [cameraError, setCameraError] = useState('');
+  const [torchSupported, setTorchSupported] = useState(false);
+  const [torchOn, setTorchOn] = useState(false);
   const scannerRef = useRef(null);
+  const isScanPausedRef = useRef(false);
+  const lastScanRef = useRef({ code: '', time: 0 });
+  const handleBarcodeScannedRef = useRef(null);
 
   // Selected Product for Counting
   const [selectedProduct, setSelectedProduct] = useState(null);
@@ -67,6 +78,12 @@ export function MobileStockAudit({ user, authToken }) {
   const [witnessName, setWitnessName] = useState('');
   const [finishNotes, setFinishNotes] = useState('');
   const [finishing, setFinishing] = useState(false);
+
+  // History Detail Modal
+  const [detailInspection, setDetailInspection] = useState(null);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+  const [detailFilter, setDetailFilter] = useState('all'); // 'all' | 'discrepancy' | 'minus' | 'plus' | 'match'
+  const [detailSearch, setDetailSearch] = useState('');
 
   const formatCurrency = (val) => new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', minimumFractionDigits: 0 }).format(val || 0);
 
@@ -96,7 +113,11 @@ export function MobileStockAudit({ user, authToken }) {
       const json = await res.json();
       if (res.ok && json.data) {
         setHistoryList(json.data);
-        const current = json.data.find(i => i.status === 'DRAFT');
+        // Hanya muat sesi DRAFT milik user yang sedang login agar beda user di toko yang sama bisa mulai sidak sendiri
+        const myDraftId = json.active_draft_id;
+        const current = myDraftId
+          ? { id: myDraftId }
+          : json.data.find(i => i.status === 'DRAFT' && String(i.auditor_id) === String(user?.id));
         if (current) {
           loadInspectionDetail(current.id);
         } else {
@@ -174,43 +195,164 @@ export function MobileStockAudit({ user, authToken }) {
     return () => clearTimeout(timer);
   }, [searchQuery, authToken, selectedBranchId]);
 
-  // Camera Barcode Scanner
+  const openHistoryDetail = async (id) => {
+    setLoadingDetail(true);
+    setDetailFilter('all');
+    setDetailSearch('');
+    setDetailInspection({ id, _loading: true });
+    try {
+      const res = await fetch(`/api/v1/stock-audits/${id}`, {
+        headers: { 'Authorization': `Bearer ${authToken}` }
+      });
+      const json = await res.json();
+      if (res.ok && json.data) {
+        setDetailInspection(json.data);
+      } else {
+        setDetailInspection(null);
+        alert(json.error || 'Gagal memuat detail sidak.');
+      }
+    } catch (err) {
+      console.error("Gagal load history detail", err);
+      setDetailInspection(null);
+      alert('Terjadi kesalahan jaringan saat memuat detail sidak.');
+    } finally {
+      setLoadingDetail(false);
+    }
+  };
+
+  // Continuous Camera Barcode Scanner (Auto-Pause & Auto-Resume)
   useEffect(() => {
-    if (isCameraActive) {
-      const timer = setTimeout(() => {
-        try {
-          const scanner = new Html5QrcodeScanner('audit-camera-reader', {
+    const shouldRunCamera = isCameraActive && activeTab === 'active' && Boolean(activeInspection);
+    if (!shouldRunCamera) {
+      setTorchSupported(false);
+      setTorchOn(false);
+      setCameraError('');
+      return;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      const container = document.getElementById('audit-camera-reader');
+      if (!container || cancelled) return;
+
+      setCameraError('');
+      setTorchSupported(false);
+      setTorchOn(false);
+
+      try {
+        const html5QrCode = new Html5Qrcode('audit-camera-reader');
+        scannerRef.current = html5QrCode;
+
+        await html5QrCode.start(
+          { facingMode: 'environment' },
+          {
             fps: 10,
             qrbox: { width: 250, height: 150 },
-            aspectRatio: 1.0,
-            showTorchButtonIfSupported: true,
-          });
+            aspectRatio: 1.333,
+          },
+          (decodedText) => {
+            if (isScanPausedRef.current) return;
+            const code = (decodedText || '').trim();
+            if (!code) return;
 
-          scanner.render(
-            (decodedText) => {
-              if (decodedText) {
-                handleBarcodeScanned(decodedText.trim());
-                setIsCameraActive(false);
-                scanner.clear().catch(e => console.error(e));
+            const now = Date.now();
+            if (lastScanRef.current.code === code && now - lastScanRef.current.time < 1500) {
+              return;
+            }
+            lastScanRef.current = { code, time: now };
+
+            // Pause segera agar tidak scan ganda saat modal input terbuka
+            isScanPausedRef.current = true;
+            setCameraPaused(true);
+            try {
+              if (navigator.vibrate) navigator.vibrate(80);
+            } catch (_) {}
+            try {
+              if (scannerRef.current?.getState?.() === 2) {
+                scannerRef.current.pause(true);
               }
-            },
-            () => {}
-          );
-          scannerRef.current = scanner;
-        } catch (e) {
-          console.error("Gagal inisialisasi scanner", e);
-        }
-      }, 150);
+            } catch (_) {}
 
-      return () => {
-        clearTimeout(timer);
-        if (scannerRef.current) {
-          scannerRef.current.clear().catch(e => console.error(e));
-          scannerRef.current = null;
+            handleBarcodeScannedRef.current?.(code);
+          },
+          () => {}
+        );
+
+        if (cancelled) {
+          try {
+            if (html5QrCode.isScanning) await html5QrCode.stop();
+            html5QrCode.clear();
+          } catch (_) {}
+          return;
         }
-      };
+
+        // Cek apakah kamera mendukung lampu flash / torch
+        try {
+          const capabilities = html5QrCode.getRunningTrackCameraCapabilities?.();
+          if (capabilities?.torchFeature?.()?.isSupported?.()) {
+            setTorchSupported(true);
+          }
+        } catch (_) {}
+      } catch (e) {
+        console.error("Gagal inisialisasi scanner kamera", e);
+        if (!cancelled) {
+          setCameraError('Gagal membuka kamera. Pastikan izin kamera aktif di browser Anda.');
+        }
+      }
+    }, 150);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      const scanner = scannerRef.current;
+      scannerRef.current = null;
+      if (scanner) {
+        Promise.resolve()
+          .then(async () => {
+            if (scanner.isScanning) {
+              await scanner.stop();
+            }
+            scanner.clear();
+          })
+          .catch(() => {});
+      }
+    };
+  }, [isCameraActive, activeTab, activeInspection?.id]);
+
+  // Sinkronkan auto-pause / auto-resume saat modal hitung / konfirmasi terbuka atau ditutup
+  useEffect(() => {
+    const shouldPause = Boolean(selectedProduct || unassignedProductPrompt || showFinishModal || searching);
+    isScanPausedRef.current = shouldPause;
+    setCameraPaused(shouldPause);
+
+    const scanner = scannerRef.current;
+    if (!scanner || !isCameraActive) return;
+
+    try {
+      const state = scanner.getState?.();
+      if (shouldPause && state === 2) {
+        scanner.pause(true);
+      } else if (!shouldPause && state === 3) {
+        scanner.resume();
+      }
+    } catch (_) {}
+  }, [selectedProduct, unassignedProductPrompt, showFinishModal, searching, isCameraActive]);
+
+  const toggleTorch = async () => {
+    const scanner = scannerRef.current;
+    if (!scanner) return;
+    try {
+      const capabilities = scanner.getRunningTrackCameraCapabilities?.();
+      const torchFeature = capabilities?.torchFeature?.();
+      if (torchFeature?.isSupported?.()) {
+        const nextVal = !torchOn;
+        await torchFeature.apply(nextVal);
+        setTorchOn(nextVal);
+      }
+    } catch (e) {
+      console.error('Gagal toggle senter', e);
     }
-  }, [isCameraActive]);
+  };
 
   const handleBarcodeScanned = async (barcode) => {
     setSearching(true);
@@ -232,6 +374,7 @@ export function MobileStockAudit({ user, authToken }) {
       setSearching(false);
     }
   };
+  handleBarcodeScannedRef.current = handleBarcodeScanned;
 
   const handleSelectProduct = (product) => {
     if (!product.is_assigned_to_branch) {
@@ -424,6 +567,9 @@ export function MobileStockAudit({ user, authToken }) {
       if (res.ok) {
         alert(json.message);
         fetchInspections(selectedBranchId);
+        if (detailInspection && detailInspection.id === id) {
+          openHistoryDetail(id);
+        }
       } else {
         alert(json.error || 'Gagal menerapkan penyesuaian stok.');
       }
@@ -558,6 +704,10 @@ export function MobileStockAudit({ user, authToken }) {
                     <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#f59e0b', fontFamily: 'monospace' }}>
                       {activeInspection.audit_number}
                     </div>
+                    <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                      <User size={12} />
+                      <span>Auditor: <strong style={{ color: 'var(--text-main)' }}>{activeInspection.auditor?.name || user?.name || '-'}</strong></span>
+                    </div>
                   </div>
 
                   <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
@@ -690,14 +840,74 @@ export function MobileStockAudit({ user, authToken }) {
                   </button>
                 </div>
 
-                {/* Camera View Box */}
+                {/* Camera View Box (Continuous Auto-Pause / Auto-Resume) */}
                 {isCameraActive && (
-                  <div style={{ border: '2px dashed #6366f1', borderRadius: '14px', padding: '0.75rem', background: 'rgba(0,0,0,0.04)' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-                      <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#6366f1' }}>Arahkan Kamera ke Barcode Produk</span>
-                      <X size={18} color="#ef4444" style={{ cursor: 'pointer' }} onClick={() => setIsCameraActive(false)} />
+                  <div style={{ border: `2px dashed ${cameraPaused ? '#f59e0b' : '#6366f1'}`, borderRadius: '14px', padding: '0.75rem', background: 'rgba(0,0,0,0.04)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem', gap: '0.5rem', flexWrap: 'wrap' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <span style={{
+                          width: 8,
+                          height: 8,
+                          borderRadius: '50%',
+                          background: cameraPaused ? '#f59e0b' : '#10b981',
+                          display: 'inline-block'
+                        }} />
+                        <span style={{ fontSize: '0.78rem', fontWeight: 700, color: cameraPaused ? '#d97706' : '#6366f1' }}>
+                          {cameraPaused ? 'Kamera dijeda (lanjut otomatis setelah simpan)' : 'Mode Scan Berkelanjutan — Arahkan ke Barcode'}
+                        </span>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        {torchSupported && (
+                          <button
+                            type="button"
+                            onClick={toggleTorch}
+                            style={{
+                              background: torchOn ? '#f59e0b' : 'rgba(128,128,128,0.15)',
+                              color: torchOn ? '#000' : 'var(--text-main)',
+                              border: 'none',
+                              borderRadius: '8px',
+                              padding: '5px 8px',
+                              fontSize: '0.72rem',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '4px'
+                            }}
+                            title="Lampu Senter"
+                          >
+                            {torchOn ? <Zap size={14} /> : <ZapOff size={14} />}
+                            {torchOn ? 'Nyala' : 'Senter'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setIsCameraActive(false)}
+                          style={{
+                            background: 'rgba(239, 68, 68, 0.12)',
+                            color: '#ef4444',
+                            border: 'none',
+                            borderRadius: '8px',
+                            padding: '5px 8px',
+                            fontSize: '0.72rem',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '3px'
+                          }}
+                        >
+                          <X size={14} /> Tutup
+                        </button>
+                      </div>
                     </div>
-                    <div id="audit-camera-reader" style={{ width: '100%', borderRadius: '10px', overflow: 'hidden' }}></div>
+                    {cameraError ? (
+                      <div style={{ padding: '1rem', borderRadius: '10px', background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444', fontSize: '0.8rem', textAlign: 'center', fontWeight: 600 }}>
+                        {cameraError}
+                      </div>
+                    ) : (
+                      <div id="audit-camera-reader" style={{ width: '100%', borderRadius: '10px', overflow: 'hidden', opacity: cameraPaused ? 0.55 : 1, transition: 'opacity 0.2s' }}></div>
+                    )}
                   </div>
                 )}
 
@@ -976,7 +1186,52 @@ export function MobileStockAudit({ user, authToken }) {
                 </div>
 
                 {/* Action Buttons in History Card */}
-                <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end', paddingTop: '0.5rem', borderTop: '1px solid var(--border-light)' }}>
+                <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end', flexWrap: 'wrap', paddingTop: '0.5rem', borderTop: '1px solid var(--border-light)' }}>
+                  <button
+                    type="button"
+                    onClick={() => openHistoryDetail(h.id)}
+                    style={{
+                      background: 'rgba(99, 102, 241, 0.12)',
+                      color: '#6366f1',
+                      border: '1px solid rgba(99, 102, 241, 0.25)',
+                      padding: '8px 14px',
+                      borderRadius: '8px',
+                      fontSize: '0.75rem',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '4px'
+                    }}
+                  >
+                    <Eye size={14} /> Lihat Detail
+                  </button>
+
+                  {h.status === 'DRAFT' && String(h.auditor_id) === String(user?.id) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        loadInspectionDetail(h.id);
+                        setActiveTab('active');
+                      }}
+                      style={{
+                        background: '#f59e0b',
+                        color: '#000',
+                        border: 'none',
+                        padding: '8px 14px',
+                        borderRadius: '8px',
+                        fontSize: '0.75rem',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '4px'
+                      }}
+                    >
+                      <Play size={14} fill="#000" /> Lanjutkan
+                    </button>
+                  )}
+
                   <a
                     href={`/stock-audits/${h.id}/print-bap`}
                     target="_blank"
@@ -1625,6 +1880,417 @@ export function MobileStockAudit({ user, authToken }) {
                 Batal
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 5: DETAIL RIWAYAT SIDAK */}
+      {detailInspection && (
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setDetailInspection(null);
+          }}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.68)',
+            backdropFilter: 'blur(6px)',
+            zIndex: 99999,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '0.75rem',
+            boxSizing: 'border-box'
+          }}
+        >
+          <div
+            className="pwa-card"
+            style={{
+              width: '100%',
+              maxWidth: '540px',
+              maxHeight: '90vh',
+              padding: 0,
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+              boxShadow: '0 20px 50px rgba(0,0,0,0.35)'
+            }}
+          >
+            {/* Modal Header */}
+            <div style={{
+              padding: '1rem 1.15rem',
+              borderBottom: '1px solid var(--border-light)',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'flex-start',
+              gap: '0.75rem'
+            }}>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase' }}>
+                  Detail Hasil Sidak SO
+                </div>
+                <div style={{ fontSize: '1.1rem', fontWeight: 800, color: '#f59e0b', fontFamily: 'monospace', marginTop: '2px' }}>
+                  {detailInspection.audit_number || 'Memuat...'}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailInspection(null)}
+                style={{
+                  background: 'rgba(128,128,128,0.12)',
+                  border: 'none',
+                  borderRadius: '8px',
+                  width: 32,
+                  height: 32,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: 'var(--text-main)',
+                  cursor: 'pointer',
+                  flexShrink: 0
+                }}
+                title="Tutup"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div style={{ padding: '1rem 1.15rem', overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+              {loadingDetail || detailInspection._loading ? (
+                <div style={{ padding: '2.5rem 1rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.88rem' }}>
+                  Memuat rincian barang sidak...
+                </div>
+              ) : (() => {
+                const items = detailInspection.items || [];
+                const matchCount = items.filter(it => it.status === 'MATCH').length;
+                const minusCount = items.filter(it => it.status === 'MINUS').length;
+                const plusCount = items.filter(it => it.status === 'PLUS').length;
+                const discCount = minusCount + plusCount;
+
+                const q = detailSearch.trim().toLowerCase();
+                const filteredItems = items.filter(it => {
+                  if (detailFilter === 'discrepancy' && it.status === 'MATCH') return false;
+                  if (detailFilter === 'minus' && it.status !== 'MINUS') return false;
+                  if (detailFilter === 'plus' && it.status !== 'PLUS') return false;
+                  if (detailFilter === 'match' && it.status !== 'MATCH') return false;
+                  if (!q) return true;
+                  const name = (it.product?.name || '').toLowerCase();
+                  const barcode = (it.product?.barcode || '').toLowerCase();
+                  const sku = (it.product?.sku || '').toLowerCase();
+                  const rack = (it.rack?.rack_name || '').toLowerCase();
+                  return name.includes(q) || barcode.includes(q) || sku.includes(q) || rack.includes(q);
+                });
+
+                const statusBadge = () => {
+                  if (detailInspection.status === 'DRAFT') {
+                    return <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '3px 8px', borderRadius: '6px', background: 'rgba(245, 158, 11, 0.15)', color: '#d97706' }}>Sedang Berjalan</span>;
+                  }
+                  if (detailInspection.status === 'INVESTIGATION_PENDING') {
+                    return <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '3px 8px', borderRadius: '6px', background: 'rgba(56, 189, 248, 0.15)', color: '#0284c7' }}>Menunggu Investigasi</span>;
+                  }
+                  if (detailInspection.status === 'ADJUSTED') {
+                    return <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '3px 8px', borderRadius: '6px', background: 'rgba(16, 185, 129, 0.15)', color: '#10b981' }}>Stok Disesuaikan</span>;
+                  }
+                  return <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '3px 8px', borderRadius: '6px', background: 'rgba(148, 163, 184, 0.15)', color: '#64748b' }}>Ditutup</span>;
+                };
+
+                return (
+                  <>
+                    {/* Metadata Box */}
+                    <div style={{
+                      background: 'rgba(128,128,128,0.06)',
+                      border: '1px solid var(--border-light)',
+                      borderRadius: '12px',
+                      padding: '10px 12px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '6px',
+                      fontSize: '0.78rem'
+                    }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                        <span style={{ color: 'var(--text-muted)' }}>Status</span>
+                        {statusBadge()}
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem' }}>
+                        <span style={{ color: 'var(--text-muted)' }}>Cabang</span>
+                        <strong style={{ color: 'var(--text-main)', textAlign: 'right' }}>{detailInspection.branch?.name || '-'}</strong>
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem' }}>
+                        <span style={{ color: 'var(--text-muted)' }}>Tanggal</span>
+                        <strong style={{ color: 'var(--text-main)' }}>{detailInspection.inspection_date ? String(detailInspection.inspection_date).slice(0, 10) : '-'}</strong>
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem' }}>
+                        <span style={{ color: 'var(--text-muted)' }}>Auditor</span>
+                        <strong style={{ color: 'var(--text-main)' }}>{detailInspection.auditor?.name || '-'}</strong>
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem' }}>
+                        <span style={{ color: 'var(--text-muted)' }}>Metode</span>
+                        <strong style={{ color: 'var(--text-main)' }}>
+                          {detailInspection.inspection_mode === 'FREE_SCAN' ? 'Scan Bebas' : detailInspection.inspection_mode === 'RANDOM_LOTTERY' ? 'Undian Acak' : detailInspection.inspection_mode}
+                        </strong>
+                      </div>
+                      {detailInspection.acknowledged_by && (
+                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem' }}>
+                          <span style={{ color: 'var(--text-muted)' }}>Saksi Toko</span>
+                          <strong style={{ color: 'var(--text-main)' }}>{detailInspection.acknowledged_by}</strong>
+                        </div>
+                      )}
+                      {detailInspection.notes && (
+                        <div style={{ borderTop: '1px dashed var(--border-light)', paddingTop: '6px', color: 'var(--text-main)' }}>
+                          <span style={{ color: 'var(--text-muted)' }}>Catatan: </span>{detailInspection.notes}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 4 KPI Mini Cards */}
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+                      <div style={{ background: 'rgba(128,128,128,0.06)', padding: '9px 11px', borderRadius: '10px', border: '1px solid var(--border-light)' }}>
+                        <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase' }}>Item Dicek</div>
+                        <div style={{ fontSize: '1.1rem', fontWeight: 800, color: 'var(--text-main)', marginTop: '2px' }}>{items.length}</div>
+                      </div>
+                      <div style={{ background: 'rgba(128,128,128,0.06)', padding: '9px 11px', borderRadius: '10px', border: '1px solid var(--border-light)' }}>
+                        <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase' }}>Item Selisih</div>
+                        <div style={{ fontSize: '1.1rem', fontWeight: 800, color: discCount > 0 ? '#ef4444' : '#10b981', marginTop: '2px' }}>{discCount}</div>
+                      </div>
+                      <div style={{ background: 'rgba(239, 68, 68, 0.08)', padding: '9px 11px', borderRadius: '10px', border: '1px solid rgba(239, 68, 68, 0.2)' }}>
+                        <div style={{ fontSize: '0.68rem', color: '#ef4444', fontWeight: 700, textTransform: 'uppercase' }}>Kerugian (Minus)</div>
+                        <div style={{ fontSize: '0.95rem', fontWeight: 800, color: '#ef4444', marginTop: '2px' }}>-{formatCurrency(detailInspection.total_loss_nominal || 0)}</div>
+                      </div>
+                      <div style={{ background: 'rgba(59, 130, 246, 0.08)', padding: '9px 11px', borderRadius: '10px', border: '1px solid rgba(59, 130, 246, 0.2)' }}>
+                        <div style={{ fontSize: '0.68rem', color: '#3b82f6', fontWeight: 700, textTransform: 'uppercase' }}>Lebih (Plus)</div>
+                        <div style={{ fontSize: '0.95rem', fontWeight: 800, color: '#3b82f6', marginTop: '2px' }}>+{formatCurrency(detailInspection.total_gain_nominal || 0)}</div>
+                      </div>
+                    </div>
+
+                    {/* Filter Chips & Search */}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                      <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                        {[
+                          { key: 'all', label: `Semua (${items.length})`, activeBg: '#6366f1' },
+                          { key: 'discrepancy', label: `Selisih (${discCount})`, activeBg: '#d97706' },
+                          { key: 'minus', label: `Minus (${minusCount})`, activeBg: '#ef4444' },
+                          { key: 'plus', label: `Plus (${plusCount})`, activeBg: '#3b82f6' },
+                          { key: 'match', label: `Cocok (${matchCount})`, activeBg: '#10b981' },
+                        ].map(f => (
+                          <button
+                            key={f.key}
+                            type="button"
+                            onClick={() => setDetailFilter(f.key)}
+                            style={{
+                              padding: '5px 10px',
+                              borderRadius: '8px',
+                              border: `1px solid ${detailFilter === f.key ? f.activeBg : 'var(--border-light)'}`,
+                              background: detailFilter === f.key ? f.activeBg : 'rgba(128,128,128,0.06)',
+                              color: detailFilter === f.key ? '#fff' : 'var(--text-main)',
+                              fontSize: '0.72rem',
+                              fontWeight: 700,
+                              cursor: 'pointer'
+                            }}
+                          >
+                            {f.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div style={{ position: 'relative' }}>
+                        <input
+                          type="text"
+                          placeholder="Cari nama barang / barcode / SKU / rak..."
+                          value={detailSearch}
+                          onChange={(e) => setDetailSearch(e.target.value)}
+                          style={{
+                            width: '100%',
+                            padding: '9px 32px 9px 34px',
+                            borderRadius: '10px',
+                            border: '1px solid var(--border-light)',
+                            background: 'rgba(128,128,128,0.06)',
+                            color: 'var(--text-main)',
+                            fontSize: '0.82rem',
+                            outline: 'none',
+                            boxSizing: 'border-box'
+                          }}
+                        />
+                        <Search size={15} color="var(--text-muted)" style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)' }} />
+                        {detailSearch && (
+                          <X
+                            size={14}
+                            color="var(--text-muted)"
+                            onClick={() => setDetailSearch('')}
+                            style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', cursor: 'pointer' }}
+                          />
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Items List */}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+                      {filteredItems.length === 0 ? (
+                        <div style={{
+                          padding: '1.75rem 1rem',
+                          textAlign: 'center',
+                          color: 'var(--text-muted)',
+                          fontSize: '0.82rem',
+                          border: '1px dashed var(--border-light)',
+                          borderRadius: '10px'
+                        }}>
+                          {items.length === 0
+                            ? 'Belum ada barang yang dihitung pada sesi sidak ini.'
+                            : 'Tidak ada barang yang cocok dengan filter / pencarian.'}
+                        </div>
+                      ) : (
+                        filteredItems.map((it, idx) => {
+                          const discQty = parseFloat(it.discrepancy_quantity) || 0;
+                          const isMinus = discQty < 0;
+                          const isPlus = discQty > 0;
+                          const unit = it.product?.unit_of_measure || it.product?.unit || 'pcs';
+
+                          return (
+                            <div
+                              key={it.id}
+                              style={{
+                                background: 'rgba(128,128,128,0.04)',
+                                border: '1px solid var(--border-light)',
+                                borderLeft: `4px solid ${isMinus ? '#ef4444' : isPlus ? '#3b82f6' : '#10b981'}`,
+                                borderRadius: '10px',
+                                padding: '10px 12px',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '6px'
+                              }}
+                            >
+                              <div>
+                                <div style={{ fontWeight: 800, fontSize: '0.86rem', color: 'var(--text-main)' }}>
+                                  {idx + 1}. {it.product?.name || 'Produk'}
+                                </div>
+                                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontFamily: 'monospace', marginTop: '2px' }}>
+                                  {it.product?.barcode || it.product?.sku || '-'} {it.rack ? `• Rak: ${it.rack.rack_name}` : ''}
+                                </div>
+                              </div>
+
+                              <div style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                background: 'rgba(128,128,128,0.06)',
+                                padding: '7px 10px',
+                                borderRadius: '8px',
+                                fontSize: '0.8rem'
+                              }}>
+                                <div>
+                                  <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Sistem: </span>
+                                  <strong style={{ color: 'var(--text-main)' }}>{it.system_quantity}</strong>
+                                </div>
+                                <div>
+                                  <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Fisik: </span>
+                                  <strong style={{ color: '#f59e0b' }}>{it.physical_quantity}</strong>
+                                </div>
+                                <div>
+                                  <span style={{
+                                    fontSize: '0.75rem',
+                                    fontWeight: 800,
+                                    padding: '2px 7px',
+                                    borderRadius: '6px',
+                                    background: isMinus ? 'rgba(239, 68, 68, 0.15)' : isPlus ? 'rgba(59, 130, 246, 0.15)' : 'rgba(16, 185, 129, 0.15)',
+                                    color: isMinus ? '#ef4444' : isPlus ? '#3b82f6' : '#10b981'
+                                  }}>
+                                    {isMinus ? `${it.discrepancy_quantity} ${unit}` : isPlus ? `+${it.discrepancy_quantity} ${unit}` : 'Cocok'}
+                                  </span>
+                                </div>
+                              </div>
+
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.73rem' }}>
+                                <span style={{ color: 'var(--text-muted)' }}>HPP: {formatCurrency(it.unit_cost)}</span>
+                                <span style={{ fontWeight: 800, color: isMinus ? '#ef4444' : isPlus ? '#3b82f6' : '#10b981' }}>
+                                  Selisih: {isMinus ? `-${formatCurrency(Math.abs(it.discrepancy_cost))}` : isPlus ? `+${formatCurrency(it.discrepancy_cost)}` : 'Rp 0'}
+                                </span>
+                              </div>
+
+                              {it.clarification_notes && (
+                                <div style={{ fontSize: '0.73rem', color: 'var(--text-main)', background: 'rgba(128,128,128,0.08)', padding: '5px 8px', borderRadius: '6px' }}>
+                                  💬 {it.clarification_notes}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </>
+                );
+              })()}
+            </div>
+
+            {/* Modal Footer */}
+            {!loadingDetail && !detailInspection._loading && (
+              <div style={{
+                padding: '0.85rem 1.15rem',
+                borderTop: '1px solid var(--border-light)',
+                display: 'flex',
+                gap: '0.5rem',
+                justifyContent: 'flex-end',
+                flexWrap: 'wrap'
+              }}>
+                <a
+                  href={`/stock-audits/${detailInspection.id}/print-bap`}
+                  target="_blank"
+                  rel="noreferrer"
+                  style={{
+                    background: 'rgba(128,128,128,0.12)',
+                    color: 'var(--text-main)',
+                    padding: '9px 14px',
+                    borderRadius: '8px',
+                    fontSize: '0.78rem',
+                    fontWeight: 700,
+                    textDecoration: 'none',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '4px'
+                  }}
+                >
+                  <Printer size={14} /> Cetak BAP
+                </a>
+
+                {detailInspection.status === 'INVESTIGATION_PENDING' && detailInspection.total_items_discrepancy > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handleApplyAdjustmentFromHistory(detailInspection.id)}
+                    style={{
+                      background: '#10b981',
+                      color: '#fff',
+                      border: 'none',
+                      padding: '9px 14px',
+                      borderRadius: '8px',
+                      fontSize: '0.78rem',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '4px'
+                    }}
+                  >
+                    <Check size={14} /> Terapkan Koreksi
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setDetailInspection(null)}
+                  style={{
+                    background: 'transparent',
+                    border: '1px solid var(--border-light)',
+                    color: 'var(--text-muted)',
+                    padding: '9px 14px',
+                    borderRadius: '8px',
+                    fontSize: '0.78rem',
+                    fontWeight: 700,
+                    cursor: 'pointer'
+                  }}
+                >
+                  Tutup
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
