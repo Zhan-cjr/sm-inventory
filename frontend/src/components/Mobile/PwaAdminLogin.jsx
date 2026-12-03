@@ -206,31 +206,18 @@ export const PwaAdminLogin = ({ onLoginSuccess, deviceInfo, deviceError }) => {
       const enteredHash = hashPinLocal(activeProfile.username, nextPin);
       if (enteredHash === activeProfile.pinHash) {
         if (enrollBiometricAfterPin && biometricAvailable) {
-          setBiometricBusy(true);
-          try {
-            const credId = await registerBiometricCredential(activeProfile.username, activeProfile.name);
-            if (credId) {
-              const key = activeProfile.username.toLowerCase();
-              const profiles = loadQuickProfiles();
-              const updatedProfile = {
-                ...activeProfile,
-                webauthnCredentialId: credId
-              };
-              profiles[key] = updatedProfile;
-              saveQuickProfiles(profiles);
-              setActiveProfile(updatedProfile);
-              setEnrollBiometricAfterPin(false);
-              await completeQuickSession(updatedProfile);
-              return;
-            } else {
-              setPinInput('');
-              setEnrollBiometricAfterPin(false);
-              triggerError('Pendaftaran sidik jari dibatalkan atau gagal. Anda tetap bisa masuk dengan PIN.');
-              return;
-            }
-          } finally {
-            setBiometricBusy(false);
-          }
+          // Arahkan ke tombol langsung agar navigator.credentials.create dipanggil dari klik user langsung
+          setPendingSession({
+            username: activeProfile.username,
+            token: activeProfile.token,
+            user: activeProfile.user
+          });
+          setSetupPin(nextPin);
+          setSetupStep('biometric');
+          setEnrollBiometricAfterPin(false);
+          setPinInput('');
+          setAuthMode('setup_quick');
+          return;
         }
         await completeQuickSession(activeProfile);
       } else {
@@ -285,7 +272,9 @@ export const PwaAdminLogin = ({ onLoginSuccess, deviceInfo, deviceError }) => {
 
   // Register Biometric credential during setup
   const registerBiometricCredential = async (uname, displayName) => {
-    if (!biometricAvailable) return null;
+    if (!biometricAvailable) {
+      return { ok: false, message: 'Perangkat atau browser ini tidak mendukung autentikasi biometrik.' };
+    }
     try {
       const challenge = new Uint8Array(32);
       const userId = new TextEncoder().encode(uname.toLowerCase().trim());
@@ -293,12 +282,17 @@ export const PwaAdminLogin = ({ onLoginSuccess, deviceInfo, deviceError }) => {
 
       const host = window.location.hostname;
       const isIp = /^\d+\.\d+\.\d+\.\d+$/.test(host) || host.includes(':');
-      const rp = isIp ? { name: 'SM Inventory PWA' } : { name: 'SM Inventory PWA', id: host };
+      if (isIp) {
+        return {
+          ok: false,
+          message: 'Sidik jari WebAuthn membutuhkan domain HTTPS (tidak bisa menggunakan alamat IP langsung).'
+        };
+      }
 
       const cred = await navigator.credentials.create({
         publicKey: {
           challenge,
-          rp,
+          rp: { name: 'SM Inventory PWA', id: host },
           user: {
             id: userId,
             name: uname,
@@ -311,15 +305,28 @@ export const PwaAdminLogin = ({ onLoginSuccess, deviceInfo, deviceError }) => {
           authenticatorSelection: {
             authenticatorAttachment: 'platform',
             userVerification: 'required',
-            residentKey: 'preferred'
+            residentKey: 'discouraged',
+            requireResidentKey: false
           },
+          attestation: 'none',
           timeout: 60000
         }
       });
-      return cred ? bufferToBase64Url(cred.rawId) : null;
+
+      if (!cred) {
+        return { ok: false, message: 'Pendaftaran sidik jari tidak menghasilkan kredensial.' };
+      }
+      return { ok: true, credentialId: bufferToBase64Url(cred.rawId) };
     } catch (e) {
       console.warn('WebAuthn registration failed:', e);
-      return null;
+      const errName = e?.name || 'Error';
+      if (errName === 'NotAllowedError') {
+        return { ok: false, message: 'Sensor sidik jari dibatalkan atau belum diaktifkan di pengaturan kunci layar HP.' };
+      }
+      if (errName === 'SecurityError') {
+        return { ok: false, message: 'Browser menolak biometrik karena koneksi bukan domain HTTPS yang valid.' };
+      }
+      return { ok: false, message: `Gagal mendaftarkan sidik jari (${errName}: ${e?.message || 'tidak didukung'}).` };
     }
   };
 
@@ -470,10 +477,16 @@ export const PwaAdminLogin = ({ onLoginSuccess, deviceInfo, deviceError }) => {
   const finalizeQuickSetup = async (pin, withBiometric) => {
     if (!pendingSession) return;
     setIsLoading(true);
+    setError(null);
     try {
       let credId = null;
       if (withBiometric && biometricAvailable) {
-        credId = await registerBiometricCredential(pendingSession.username, pendingSession.user?.name);
+        const bioRes = await registerBiometricCredential(pendingSession.username, pendingSession.user?.name);
+        if (!bioRes.ok) {
+          triggerError(bioRes.message);
+          return;
+        }
+        credId = bioRes.credentialId;
       }
       const key = pendingSession.username.toLowerCase();
       const profiles = loadQuickProfiles();
@@ -487,6 +500,7 @@ export const PwaAdminLogin = ({ onLoginSuccess, deviceInfo, deviceError }) => {
         user: pendingSession.user
       };
       saveQuickProfiles(profiles);
+      setActiveProfile(profiles[key]);
       onLoginSuccess(pendingSession.token, pendingSession.user);
     } finally {
       setIsLoading(false);
@@ -1036,9 +1050,16 @@ export const PwaAdminLogin = ({ onLoginSuccess, deviceInfo, deviceError }) => {
                 <h2 className="pwa-stagger-1" style={{ margin: '0 0 0.35rem', fontSize: '1.25rem', fontWeight: 800, color: 'var(--pl-text)' }}>
                   Aktifkan Sidik Jari / Face ID?
                 </h2>
-                <p className="pwa-stagger-2" style={{ margin: '0 0 1.4rem', fontSize: '0.82rem', color: 'var(--pl-muted)', lineHeight: 1.45 }}>
-                  PIN 6 digit siap disimpan. Tambahkan biometrik perangkat agar masuk cukup sekali sentuh!
+                <p className="pwa-stagger-2" style={{ margin: '0 0 1.1rem', fontSize: '0.82rem', color: 'var(--pl-muted)', lineHeight: 1.45 }}>
+                  PIN 6 digit siap disimpan. Ketuk tombol di bawah untuk memindai sidik jari / Face ID perangkat Anda.
                 </p>
+
+                {displayError && (
+                  <div key={shakeKey} className="pwa-error-box" style={{ textAlign: 'left' }}>
+                    <AlertCircle size={16} style={{ flexShrink: 0, marginTop: '1px', color: '#f87171' }} />
+                    <span>{displayError}</span>
+                  </div>
+                )}
 
                 <div className="pwa-stagger-3" style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
                   <button
