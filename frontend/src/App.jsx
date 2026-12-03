@@ -2,6 +2,7 @@ import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { POSTransaction } from './components/POSTransaction';
 import { Login } from './components/Login';
+import { PwaAdminLogin } from './components/Mobile/PwaAdminLogin';
 import { isRealMobileDevice } from './utils/deviceHelper';
 import { isAndroidPosApp } from './utils/posPrinterBridge';
 import './index.css';
@@ -403,6 +404,16 @@ function App() {
 
   // 4. Device Approved -> Load normal App flow
   if (!token || !user) {
+    if (shouldOpenMobilePwa) {
+      return (
+        <PwaAdminLogin
+          onLoginSuccess={handleLoginSuccess}
+          deviceInfo={deviceInfo}
+          deviceError={deviceError}
+        />
+      );
+    }
+
     return (
       <div className="device-auth-screen">
         <Login onLoginSuccess={handleLoginSuccess} allowMobilePwa={shouldOpenMobilePwa} />

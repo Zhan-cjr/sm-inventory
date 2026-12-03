@@ -23,12 +23,24 @@ export function MobileLayout({ user, onLogout }) {
   const [theme, setTheme] = useState(() => {
     return localStorage.getItem('pos_theme') || 'dark';
   });
+  const [isOnline, setIsOnline] = useState(() => navigator.onLine);
 
   // Apply theme change dynamically
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     localStorage.setItem('pos_theme', theme);
   }, [theme]);
+
+  useEffect(() => {
+    const goOnline = () => setIsOnline(true);
+    const goOffline = () => setIsOnline(false);
+    window.addEventListener('online', goOnline);
+    window.addEventListener('offline', goOffline);
+    return () => {
+      window.removeEventListener('online', goOnline);
+      window.removeEventListener('offline', goOffline);
+    };
+  }, []);
 
   const toggleTheme = () => {
     setTheme(prev => (prev === 'dark' ? 'light' : 'dark'));
@@ -64,8 +76,8 @@ export function MobileLayout({ user, onLogout }) {
           <div>
             <div className="mobile-header-title">SM Inventory PWA</div>
             <div className="mobile-header-subtitle">
-              <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#10b981', display: 'inline-block' }}></span>
-              Online &bull; {user?.name || 'Kasir'}
+              <span className={`mobile-status-dot ${isOnline ? 'online' : 'offline'}`}></span>
+              {isOnline ? 'Online' : 'Offline'} &bull; {user?.name || 'Kasir'}
             </div>
           </div>
         </div>
@@ -93,9 +105,11 @@ export function MobileLayout({ user, onLogout }) {
         </div>
       </header>
 
-      {/* Main Content Area */}
+      {/* Main Content Area with Smooth Route Transition */}
       <main className="mobile-content">
-        <Outlet />
+        <div key={location.pathname} className="pwa-page-transition">
+          <Outlet />
+        </div>
       </main>
 
       {/* Floating Blurred Glass Bottom Dock */}
