@@ -90,9 +90,10 @@ export const PwaAdminLogin = ({ onLoginSuccess, deviceInfo, deviceError }) => {
   // Quick PIN & Setup state
   const [pinInput, setPinInput] = useState('');
   const [pinAttempts, setPinAttempts] = useState(0);
+  const [enrollBiometricAfterPin, setEnrollBiometricAfterPin] = useState(false);
   const [setupPin, setSetupPin] = useState('');
   const [setupConfirmPin, setSetupConfirmPin] = useState('');
-  const [setupStep, setSetupStep] = useState('pin'); // 'pin' | 'confirm'
+  const [setupStep, setSetupStep] = useState('pin'); // 'pin' | 'confirm' | 'biometric'
   const [pendingSession, setPendingSession] = useState(null);
   const [biometricAvailable, setBiometricAvailable] = useState(false);
   const [biometricBusy, setBiometricBusy] = useState(false);
@@ -204,6 +205,33 @@ export const PwaAdminLogin = ({ onLoginSuccess, deviceInfo, deviceError }) => {
     if (nextPin.length === 6) {
       const enteredHash = hashPinLocal(activeProfile.username, nextPin);
       if (enteredHash === activeProfile.pinHash) {
+        if (enrollBiometricAfterPin && biometricAvailable) {
+          setBiometricBusy(true);
+          try {
+            const credId = await registerBiometricCredential(activeProfile.username, activeProfile.name);
+            if (credId) {
+              const key = activeProfile.username.toLowerCase();
+              const profiles = loadQuickProfiles();
+              const updatedProfile = {
+                ...activeProfile,
+                webauthnCredentialId: credId
+              };
+              profiles[key] = updatedProfile;
+              saveQuickProfiles(profiles);
+              setActiveProfile(updatedProfile);
+              setEnrollBiometricAfterPin(false);
+              await completeQuickSession(updatedProfile);
+              return;
+            } else {
+              setPinInput('');
+              setEnrollBiometricAfterPin(false);
+              triggerError('Pendaftaran sidik jari dibatalkan atau gagal. Anda tetap bisa masuk dengan PIN.');
+              return;
+            }
+          } finally {
+            setBiometricBusy(false);
+          }
+        }
         await completeQuickSession(activeProfile);
       } else {
         const nextAttempts = pinAttempts + 1;
@@ -263,10 +291,14 @@ export const PwaAdminLogin = ({ onLoginSuccess, deviceInfo, deviceError }) => {
       const userId = new TextEncoder().encode(uname.toLowerCase().trim());
       crypto.getRandomValues(challenge);
 
+      const host = window.location.hostname;
+      const isIp = /^\d+\.\d+\.\d+\.\d+$/.test(host) || host.includes(':');
+      const rp = isIp ? { name: 'SM Inventory PWA' } : { name: 'SM Inventory PWA', id: host };
+
       const cred = await navigator.credentials.create({
         publicKey: {
           challenge,
-          rp: { name: 'SM Inventory PWA' },
+          rp,
           user: {
             id: userId,
             name: uname,
@@ -285,7 +317,8 @@ export const PwaAdminLogin = ({ onLoginSuccess, deviceInfo, deviceError }) => {
         }
       });
       return cred ? bufferToBase64Url(cred.rawId) : null;
-    } catch {
+    } catch (e) {
+      console.warn('WebAuthn registration failed:', e);
       return null;
     }
   };
@@ -424,6 +457,9 @@ export const PwaAdminLogin = ({ onLoginSuccess, deviceInfo, deviceError }) => {
         if (next !== setupPin) {
           setSetupConfirmPin('');
           triggerError('Konfirmasi PIN tidak cocok. Silakan ulangi.');
+        } else if (biometricAvailable) {
+          // Lanjut ke langkah opsional aktivasi Sidik Jari / Face ID
+          setSetupStep('biometric');
         } else {
           finalizeQuickSetup(next, false);
         }
@@ -837,9 +873,21 @@ export const PwaAdminLogin = ({ onLoginSuccess, deviceInfo, deviceError }) => {
             )}
 
             <div className="pwa-stagger-2" style={{ textAlign: 'center', marginTop: '0.65rem' }}>
-              <div style={{ fontSize: '0.76rem', color: 'var(--pl-muted)', fontWeight: 600 }}>
-                {isLoading ? 'Memverifikasi sesi...' : 'Masukkan 6 digit PIN Anda'}
-              </div>
+              {enrollBiometricAfterPin ? (
+                <div style={{
+                  display: 'inline-flex', alignItems: 'center', gap: '6px',
+                  padding: '6px 12px', borderRadius: '10px',
+                  background: 'rgba(16, 185, 129, 0.14)', border: '1px solid rgba(16, 185, 129, 0.35)',
+                  color: '#10b981', fontSize: '0.75rem', fontWeight: 700
+                }}>
+                  <Fingerprint size={15} />
+                  <span>Masukkan PIN Anda untuk aktivasi Sidik Jari</span>
+                </div>
+              ) : (
+                <div style={{ fontSize: '0.76rem', color: 'var(--pl-muted)', fontWeight: 600 }}>
+                  {isLoading ? 'Memverifikasi sesi...' : 'Masukkan 6 digit PIN Anda'}
+                </div>
+              )}
 
               <div key={`dots-${shakeKey}`} className="pwa-pin-dots">
                 {[0, 1, 2, 3, 4, 5].map((i) => (
@@ -905,9 +953,39 @@ export const PwaAdminLogin = ({ onLoginSuccess, deviceInfo, deviceError }) => {
                   style={{
                     background: 'rgba(16, 185, 129, 0.14)',
                     border: '1px solid rgba(16, 185, 129, 0.35)',
-                    color: '#34d399',
+                    color: '#10b981',
+                    padding: '9px 16px',
+                    borderRadius: '12px',
+                    fontSize: '0.8rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px'
+                  }}
+                >
+                  <Fingerprint size={17} />
+                  {biometricBusy ? 'Memindai Biometrik...' : 'Gunakan Sidik Jari / Face ID'}
+                </button>
+              </div>
+            )}
+
+            {biometricAvailable && !activeProfile.webauthnCredentialId && (
+              <div style={{ textAlign: 'center', marginTop: '0.85rem' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError(null);
+                    setPinInput('');
+                    setEnrollBiometricAfterPin((prev) => !prev);
+                  }}
+                  disabled={isLoading || biometricBusy}
+                  style={{
+                    background: enrollBiometricAfterPin ? 'rgba(239, 68, 68, 0.12)' : 'rgba(16, 185, 129, 0.14)',
+                    border: `1px solid ${enrollBiometricAfterPin ? 'rgba(239, 68, 68, 0.35)' : 'rgba(16, 185, 129, 0.35)'}`,
+                    color: enrollBiometricAfterPin ? '#ef4444' : '#10b981',
                     padding: '8px 14px',
-                    borderRadius: '10px',
+                    borderRadius: '12px',
                     fontSize: '0.78rem',
                     fontWeight: 700,
                     cursor: 'pointer',
@@ -917,7 +995,7 @@ export const PwaAdminLogin = ({ onLoginSuccess, deviceInfo, deviceError }) => {
                   }}
                 >
                   <Fingerprint size={16} />
-                  {biometricBusy ? 'Memindai Biometrik...' : 'Gunakan Sidik Jari / Face ID'}
+                  {enrollBiometricAfterPin ? 'Batal Aktivasi Sidik Jari' : 'Aktifkan Sidik Jari / Face ID'}
                 </button>
               </div>
             )}
@@ -945,102 +1023,130 @@ export const PwaAdminLogin = ({ onLoginSuccess, deviceInfo, deviceError }) => {
         {/* MODE 2: OPTIONAL SETUP QUICK PIN & BIOMETRIC AFTER LOGIN */}
         {authMode === 'setup_quick' && pendingSession && (
           <div>
-            <div className="pwa-stagger-1" style={{ textAlign: 'center', marginBottom: '0.75rem' }}>
-              <div style={{
-                width: 56, height: 56, borderRadius: '18px', margin: '0 auto 0.75rem',
-                background: 'rgba(16, 185, 129, 0.16)', border: '1px solid rgba(16, 185, 129, 0.35)',
-                color: '#34d399', display: 'flex', alignItems: 'center', justifyContent: 'center'
-              }}>
-                <CheckCircle2 size={28} />
-              </div>
-              <h2 style={{ margin: '0 0 0.25rem', fontSize: '1.2rem', fontWeight: 800, color: 'var(--pl-text)' }}>
-                Aktifkan Login Cepat?
-              </h2>
-              <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--pl-muted)', lineHeight: 1.4 }}>
-                {setupStep === 'pin'
-                  ? 'Buat PIN 6 digit agar besok masuk lebih cepat tanpa ketik password.'
-                  : 'Ketik ulang 6 digit PIN untuk konfirmasi.'}
-              </p>
-            </div>
+            {setupStep === 'biometric' ? (
+              <div style={{ textAlign: 'center' }}>
+                <div className="pwa-stagger-1" style={{
+                  width: 72, height: 72, borderRadius: '22px', margin: '0.5rem auto 1rem',
+                  background: 'rgba(16, 185, 129, 0.16)', border: '1.5px solid rgba(16, 185, 129, 0.4)',
+                  color: '#10b981', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  boxShadow: '0 12px 28px rgba(16, 185, 129, 0.2)'
+                }}>
+                  <Fingerprint size={36} />
+                </div>
+                <h2 className="pwa-stagger-1" style={{ margin: '0 0 0.35rem', fontSize: '1.25rem', fontWeight: 800, color: 'var(--pl-text)' }}>
+                  Aktifkan Sidik Jari / Face ID?
+                </h2>
+                <p className="pwa-stagger-2" style={{ margin: '0 0 1.4rem', fontSize: '0.82rem', color: 'var(--pl-muted)', lineHeight: 1.45 }}>
+                  PIN 6 digit siap disimpan. Tambahkan biometrik perangkat agar masuk cukup sekali sentuh!
+                </p>
 
-            {displayError && (
-              <div key={shakeKey} className="pwa-error-box">
-                <AlertCircle size={16} style={{ flexShrink: 0, marginTop: '1px', color: '#f87171' }} />
-                <span>{displayError}</span>
+                <div className="pwa-stagger-3" style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                  <button
+                    type="button"
+                    className="pwa-submit-btn"
+                    disabled={isLoading}
+                    onClick={() => finalizeQuickSetup(setupPin, true)}
+                  >
+                    {!isLoading && <span className="pwa-btn-shimmer" />}
+                    {isLoading ? (
+                      <>
+                        <span className="pwa-spinner" />
+                        <span>Mendaftarkan Biometrik...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Fingerprint size={18} />
+                        <span>Aktifkan Sidik Jari Sekarang</span>
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    className="pwa-ghost-btn"
+                    disabled={isLoading}
+                    onClick={() => finalizeQuickSetup(setupPin, false)}
+                    style={{ justifyContent: 'center', padding: '10px' }}
+                  >
+                    Nanti Saja, Pakai PIN Dulu →
+                  </button>
+                </div>
               </div>
+            ) : (
+              <>
+                <div className="pwa-stagger-1" style={{ textAlign: 'center', marginBottom: '0.75rem' }}>
+                  <div style={{
+                    width: 56, height: 56, borderRadius: '18px', margin: '0 auto 0.75rem',
+                    background: 'rgba(16, 185, 129, 0.16)', border: '1px solid rgba(16, 185, 129, 0.35)',
+                    color: '#10b981', display: 'flex', alignItems: 'center', justifyContent: 'center'
+                  }}>
+                    <CheckCircle2 size={28} />
+                  </div>
+                  <h2 style={{ margin: '0 0 0.25rem', fontSize: '1.2rem', fontWeight: 800, color: 'var(--pl-text)' }}>
+                    Aktifkan Login Cepat?
+                  </h2>
+                  <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--pl-muted)', lineHeight: 1.4 }}>
+                    {setupStep === 'pin'
+                      ? 'Buat PIN 6 digit agar besok masuk lebih cepat tanpa ketik password.'
+                      : 'Ketik ulang 6 digit PIN untuk konfirmasi.'}
+                  </p>
+                </div>
+
+                {displayError && (
+                  <div key={shakeKey} className="pwa-error-box">
+                    <AlertCircle size={16} style={{ flexShrink: 0, marginTop: '1px', color: '#f87171' }} />
+                    <span>{displayError}</span>
+                  </div>
+                )}
+
+                <div className="pwa-pin-dots">
+                  {[0, 1, 2, 3, 4, 5].map((i) => {
+                    const len = setupStep === 'pin' ? setupPin.length : setupConfirmPin.length;
+                    return <span key={i} className={`pwa-pin-dot ${i < len ? 'filled' : ''}`} />;
+                  })}
+                </div>
+
+                <div className="pwa-numpad">
+                  {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      className="pwa-num-key"
+                      disabled={isLoading}
+                      onClick={() => handleSetupPinKey(d)}
+                    >
+                      {d}
+                    </button>
+                  ))}
+                  <div />
+                  <button
+                    type="button"
+                    className="pwa-num-key"
+                    disabled={isLoading}
+                    onClick={() => handleSetupPinKey('0')}
+                  >
+                    0
+                  </button>
+                  <button
+                    type="button"
+                    className="pwa-num-key muted"
+                    disabled={isLoading}
+                    onClick={() => {
+                      if (setupStep === 'pin') setSetupPin((p) => p.slice(0, -1));
+                      else setSetupConfirmPin((p) => p.slice(0, -1));
+                    }}
+                  >
+                    <Delete size={22} />
+                  </button>
+                </div>
+
+                <div style={{ textAlign: 'center', marginTop: '1rem' }}>
+                  <button type="button" className="pwa-ghost-btn" onClick={handleSkipQuickSetup}>
+                    Lewati, langsung masuk sekarang →
+                  </button>
+                </div>
+              </>
             )}
-
-            <div className="pwa-pin-dots">
-              {[0, 1, 2, 3, 4, 5].map((i) => {
-                const len = setupStep === 'pin' ? setupPin.length : setupConfirmPin.length;
-                return <span key={i} className={`pwa-pin-dot ${i < len ? 'filled' : ''}`} />;
-              })}
-            </div>
-
-            <div className="pwa-numpad">
-              {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => (
-                <button
-                  key={d}
-                  type="button"
-                  className="pwa-num-key"
-                  disabled={isLoading}
-                  onClick={() => handleSetupPinKey(d)}
-                >
-                  {d}
-                </button>
-              ))}
-              <div />
-              <button
-                type="button"
-                className="pwa-num-key"
-                disabled={isLoading}
-                onClick={() => handleSetupPinKey('0')}
-              >
-                0
-              </button>
-              <button
-                type="button"
-                className="pwa-num-key muted"
-                disabled={isLoading}
-                onClick={() => {
-                  if (setupStep === 'pin') setSetupPin((p) => p.slice(0, -1));
-                  else setSetupConfirmPin((p) => p.slice(0, -1));
-                }}
-              >
-                <Delete size={22} />
-              </button>
-            </div>
-
-            {biometricAvailable && setupStep === 'confirm' && setupConfirmPin.length === 0 && (
-              <div style={{ textAlign: 'center', marginTop: '0.85rem' }}>
-                <button
-                  type="button"
-                  onClick={() => finalizeQuickSetup(setupPin, true)}
-                  disabled={isLoading}
-                  style={{
-                    background: 'rgba(16, 185, 129, 0.16)',
-                    border: '1px solid rgba(16, 185, 129, 0.38)',
-                    color: '#34d399',
-                    padding: '9px 14px',
-                    borderRadius: '10px',
-                    fontSize: '0.78rem',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '6px'
-                  }}
-                >
-                  <Fingerprint size={16} /> Simpan PIN + Aktifkan Sidik Jari
-                </button>
-              </div>
-            )}
-
-            <div style={{ textAlign: 'center', marginTop: '1rem' }}>
-              <button type="button" className="pwa-ghost-btn" onClick={handleSkipQuickSetup}>
-                Lewati, langsung masuk sekarang →
-              </button>
-            </div>
           </div>
         )}
 
