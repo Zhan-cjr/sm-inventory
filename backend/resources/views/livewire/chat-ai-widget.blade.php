@@ -126,35 +126,168 @@
             background: #374151;
             color: #ffffff;
         }
+
+        /* Close (Hide) Mini Badge on Floating Button */
+        .ai-btn-wrap {
+            position: fixed;
+            width: 56px;
+            height: 56px;
+            z-index: 9999;
+        }
+        .ai-btn-hide-badge {
+            position: absolute;
+            top: -6px;
+            left: -6px;
+            width: 22px;
+            height: 22px;
+            border-radius: 9999px;
+            background: #1f2937;
+            color: #f9fafb;
+            border: 2px solid #ffffff;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            opacity: 0;
+            transform: scale(0.85);
+            transition: opacity 0.15s ease, transform 0.15s ease, background 0.15s ease;
+            z-index: 10001;
+            padding: 0;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.25);
+        }
+        .ai-btn-wrap:hover .ai-btn-hide-badge,
+        .ai-btn-hide-badge:focus {
+            opacity: 1;
+            transform: scale(1);
+        }
+        .ai-btn-hide-badge:hover {
+            background: #ef4444;
+        }
+        @media (hover: none) {
+            .ai-btn-hide-badge {
+                opacity: 0.9;
+                transform: scale(1);
+            }
+        }
+
+        /* Slim Restore Tab when Widget is Hidden */
+        .ai-restore-tab {
+            position: fixed;
+            right: 0;
+            bottom: 96px;
+            z-index: 9998;
+            background: var(--primary-600, #4f46e5);
+            color: #ffffff;
+            border: none;
+            border-radius: 10px 0 0 10px;
+            padding: 8px 7px;
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 0.04em;
+            cursor: pointer;
+            opacity: 0.6;
+            box-shadow: -2px 4px 12px rgba(0, 0, 0, 0.15);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 3px;
+            transition: opacity 0.15s ease, padding 0.15s ease;
+        }
+        .ai-restore-tab:hover {
+            opacity: 1;
+            padding-right: 11px;
+        }
+
+        .ai-quick-prompts {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin-top: 4px;
+        }
+        .ai-quick-chip {
+            background: #eef2ff;
+            color: #4338ca;
+            border: 1px solid #c7d2fe;
+            border-radius: 9999px;
+            padding: 5px 10px;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+        .ai-quick-chip:hover {
+            background: #4f46e5;
+            color: #ffffff;
+            border-color: #4f46e5;
+        }
+        .dark .ai-quick-chip {
+            background: rgba(99, 102, 241, 0.18);
+            color: #c7d2fe;
+            border-color: rgba(99, 102, 241, 0.35);
+        }
+        .dark .ai-quick-chip:hover {
+            background: #4f46e5;
+            color: #ffffff;
+        }
     </style>
 
-    <!-- Floating Draggable Button -->
-    <button 
+    <!-- Slim Edge Tab to Restore Widget When Hidden -->
+    <button
         type="button"
-        @pointerdown="startDrag($event)"
-        @click="handleClick($event, $wire)"
-        :style="buttonStyle"
-        :class="{ 'is-dragging': isDragging }"
-        class="ai-chat-btn"
-        title="Klik untuk membuka chat, tahan & geser untuk memindahkan posisi"
+        x-show="isWidgetHidden"
+        x-cloak
+        @click="restoreWidget()"
+        class="ai-restore-tab"
+        title="Tampilkan kembali Asisten AI"
     >
-        <!-- Subtle Pulse Ring (active when closed and idle) -->
+        <x-heroicon-o-sparkles style="width: 14px; height: 14px;" />
+        <span>AI</span>
+    </button>
+
+    <!-- Floating Draggable Button Wrapper -->
+    <div
+        x-show="!isWidgetHidden"
+        :style="buttonStyle"
+        class="ai-btn-wrap"
+    >
         @if(!$isOpen)
-            <span class="ai-pulse-ring" x-show="!isDragging"></span>
+            <button
+                type="button"
+                @click.stop="hideWidget($wire)"
+                class="ai-btn-hide-badge"
+                title="Sembunyikan widget AI"
+            >
+                <x-heroicon-m-x-mark style="width: 12px; height: 12px;" />
+            </button>
         @endif
 
-        @if($isOpen)
-            <x-heroicon-o-x-mark style="width: 28px; height: 28px;" />
-        @else
-            <x-heroicon-o-chat-bubble-left-ellipsis style="width: 28px; height: 28px;" />
-            <span style="position: absolute; top: 0; right: 0; width: 12px; height: 12px; background-color: #ef4444; border: 2px solid white; border-radius: 9999px;"></span>
-        @endif
-    </button>
+        <button 
+            type="button"
+            @pointerdown="startDrag($event)"
+            @click="handleClick($event, $wire)"
+            :class="{ 'is-dragging': isDragging }"
+            class="ai-chat-btn"
+            style="position: relative; top: auto; left: auto; bottom: auto; right: auto;"
+            title="Klik untuk membuka chat, tahan & geser untuk memindahkan posisi"
+        >
+            <!-- Subtle Pulse Ring (active when closed and idle) -->
+            @if(!$isOpen)
+                <span class="ai-pulse-ring" x-show="!isDragging"></span>
+            @endif
+
+            @if($isOpen)
+                <x-heroicon-o-x-mark style="width: 28px; height: 28px;" />
+            @else
+                <x-heroicon-o-chat-bubble-left-ellipsis style="width: 28px; height: 28px;" />
+                <span style="position: absolute; top: 0; right: 0; width: 12px; height: 12px; background-color: #ef4444; border: 2px solid white; border-radius: 9999px;"></span>
+            @endif
+        </button>
+    </div>
 
     <!-- Floating Teaser Greeting Bubble -->
     @if(!$isOpen)
     <div 
-        x-show="showTeaser && !isDragging"
+        x-show="!isWidgetHidden && showTeaser && !isDragging"
         x-transition:enter="transition ease-out duration-300"
         x-transition:enter-start="opacity-0 transform scale-90 translate-y-2"
         x-transition:enter-end="opacity-100 transform scale-100 translate-y-0"
@@ -235,7 +368,7 @@
         .ai-table th, .ai-table td { border: 1px solid #e5e7eb; padding: 6px; text-align: left; }
         .dark .ai-table th, .dark .ai-table td { border-color: #4b5563; }
     </style>
-    <div class="ai-chat-window" :style="windowStyle">
+    <div class="ai-chat-window" x-show="!isWidgetHidden" :style="windowStyle">
         
         <!-- Header -->
         <div class="ai-chat-header">
@@ -243,12 +376,20 @@
                 <x-heroicon-o-sparkles style="width: 20px; height: 20px; color: white;" />
                 <div>
                     <h3 style="margin: 0; font-size: 14px; font-weight: bold;">Asisten AI Toko</h3>
-                    <p style="margin: 0; font-size: 10px; opacity: 0.8;">Tanya data penjualan, stok, dll</p>
+                    <p style="margin: 0; font-size: 10px; opacity: 0.85;">Tanya penjualan, laba, stok, PO, sidak SO</p>
                 </div>
             </div>
-            <button wire:click="toggleChat" style="background: none; border: none; color: white; cursor: pointer; padding: 4px;" title="Tutup / Perkecil">
-                <x-heroicon-m-minus style="width: 20px; height: 20px;" />
-            </button>
+            <div style="display: flex; align-items: center; gap: 4px;">
+                <button wire:click="clearChat" style="background: rgba(255,255,255,0.15); border: none; color: white; cursor: pointer; padding: 4px 7px; border-radius: 6px; font-size: 11px; font-weight: 600;" title="Reset Obrolan">
+                    Reset
+                </button>
+                <button type="button" @click="hideWidget($wire)" style="background: rgba(255,255,255,0.15); border: none; color: white; cursor: pointer; padding: 4px; border-radius: 6px; display: flex; align-items: center;" title="Sembunyikan Widget AI">
+                    <x-heroicon-m-x-mark style="width: 16px; height: 16px;" />
+                </button>
+                <button wire:click="toggleChat" style="background: none; border: none; color: white; cursor: pointer; padding: 4px; display: flex; align-items: center;" title="Perkecil">
+                    <x-heroicon-m-minus style="width: 18px; height: 18px;" />
+                </button>
+            </div>
         </div>
 
         <!-- Chat Area -->
@@ -288,6 +429,15 @@
                     </div>
                 @endif
             @endforeach
+
+            @if(count($chatHistory) <= 1 && !$isLoading)
+                <div class="ai-quick-prompts">
+                    <button type="button" wire:click="askQuick('Berapa total omzet penjualan hari ini?')" class="ai-quick-chip">Omzet hari ini</button>
+                    <button type="button" wire:click="askQuick('Tampilkan 10 produk terlaris bulan ini')" class="ai-quick-chip">Top 10 terlaris</button>
+                    <button type="button" wire:click="askQuick('Barang apa saja yang stoknya menipis atau habis?')" class="ai-quick-chip">Stok menipis</button>
+                    <button type="button" wire:click="askQuick('Berapa total laba kotor dan HPP bulan ini?')" class="ai-quick-chip">Laba kotor bulan ini</button>
+                </div>
+            @endif
 
             @if($isLoading)
                 <div class="ai-chat-bubble-ai" style="display: flex; gap: 4px; padding: 12px;">
@@ -330,10 +480,15 @@
                 initialX: 0,
                 initialY: 0,
                 showTeaser: false,
+                isWidgetHidden: false,
                 teaserTimer: null,
                 autoDismissTimer: null,
 
                 init() {
+                    try {
+                        this.isWidgetHidden = localStorage.getItem('ai_chat_widget_hidden') === '1';
+                    } catch (e) {}
+
                     const btnSize = 56;
                     const pad = 16;
                     let posX = Math.max(pad, window.innerWidth - btnSize - 24);
@@ -355,11 +510,12 @@
                     this.x = Math.min(Math.max(pad, posX), maxX);
                     this.y = Math.min(Math.max(pad, posY), maxY);
 
-                    // Show greeting teaser after 2.5s delay if not dismissed in this session
+                    // Show greeting teaser after 2.5s delay if not dismissed or hidden
                     try {
                         const dismissed = sessionStorage.getItem('ai_teaser_dismissed');
-                        if (!dismissed) {
+                        if (!dismissed && !this.isWidgetHidden) {
                             this.teaserTimer = setTimeout(() => {
+                                if (this.isWidgetHidden) return;
                                 this.showTeaser = true;
                                 // Auto-dismiss after 10 seconds of being visible
                                 this.autoDismissTimer = setTimeout(() => {
@@ -367,6 +523,26 @@
                                 }, 10000);
                             }, 2500);
                         }
+                    } catch (e) {}
+                },
+
+                hideWidget(wire) {
+                    this.dismissTeaser();
+                    this.isWidgetHidden = true;
+                    try {
+                        localStorage.setItem('ai_chat_widget_hidden', '1');
+                    } catch (e) {}
+                    if (wire && typeof wire.closeChat === 'function') {
+                        wire.closeChat();
+                    } else if (this.$wire && typeof this.$wire.closeChat === 'function') {
+                        this.$wire.closeChat();
+                    }
+                },
+
+                restoreWidget() {
+                    this.isWidgetHidden = false;
+                    try {
+                        localStorage.removeItem('ai_chat_widget_hidden');
                     } catch (e) {}
                 },
 

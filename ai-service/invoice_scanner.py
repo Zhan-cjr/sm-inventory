@@ -2,18 +2,11 @@ import os
 import json
 import re
 import mysql.connector
-import google.generativeai as genai
 from dotenv import load_dotenv
 from PIL import Image
+from gemini_client import generate_content_with_fallback
 
 load_dotenv()
-
-# Initialize Gemini Model
-api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or ""
-if api_key:
-    genai.configure(api_key=api_key)
-model_name = os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite")
-model = genai.GenerativeModel(model_name)
 
 def get_db_connection():
     return mysql.connector.connect(
@@ -70,7 +63,8 @@ CRITICAL RULES:
 2. If there are no discounts, return 0 for discount_1, discount_2, discount_3.
 3. Keep the exact raw_name so we can map it.
 """
-            response = model.generate_content([prompt, img])
+            response, used_model = generate_content_with_fallback([prompt, img])
+            print(f"Invoice scanned using model: {used_model}", flush=True)
             result_text = response.text
         
         data = extract_json_from_text(result_text)

@@ -1,18 +1,11 @@
 import os
 import json
 import re
-import google.generativeai as genai
 from dotenv import load_dotenv
 from PIL import Image
+from gemini_client import generate_content_with_fallback
 
 load_dotenv()
-
-# Initialize Gemini Model
-api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or ""
-if api_key:
-    genai.configure(api_key=api_key)
-model_name = os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite")
-model = genai.GenerativeModel(model_name)
 
 def extract_json_from_text(text: str) -> dict:
     text = text.strip()
@@ -70,7 +63,8 @@ CRITICAL RULES:
 }
 2. Ensure thousand separators (e.g. 3.050 or 36.600) are converted to standard numbers (3050, 36600).
 """
-            response = model.generate_content([prompt, img])
+            response, used_model = generate_content_with_fallback([prompt, img])
+            print(f"Listing scanned using model: {used_model}", flush=True)
             result_text = response.text
         
         data = extract_json_from_text(result_text)

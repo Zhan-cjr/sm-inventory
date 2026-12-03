@@ -271,11 +271,12 @@ Route::prefix('v1')->group(function () {
         Route::post('/ai-proxy/ask', function (\Illuminate\Http\Request $request) {
             $user = $request->user();
             $branchId = $user ? $user->branch_id : null;
-            
-            $aiUrl = env('AI_SERVICE_URL', 'http://ai-service:8001');
+
+            $aiUrl = config('services.ai_service.url') ?? env('AI_SERVICE_URL', 'http://ai-service:8001');
             $response = \Illuminate\Support\Facades\Http::timeout(60)->post($aiUrl . '/api/v1/ai/ask', [
-                'question' => $request->input('question') ?? $request->input('query'), 
+                'question' => $request->input('question') ?? $request->input('query'),
                 'branch_id' => $branchId,
+                'chat_history' => $request->input('chat_history', []),
             ]);
             return response()->json($response->json(), $response->status());
         });

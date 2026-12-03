@@ -245,7 +245,7 @@ class ProductListingParserService
         }
 
         $configuredModel = config('services.gemini.model') ?? env('GEMINI_MODEL', 'gemini-2.5-flash');
-        $modelsToTry = array_unique([$configuredModel, 'gemini-2.5-flash', 'gemini-1.5-flash', 'gemini-3.1-flash-lite']);
+        $modelsToTry = array_unique([$configuredModel, 'gemini-2.5-flash', 'gemini-3.5-flash', 'gemini-3.1-flash-lite']);
 
         $fileBytes = file_get_contents($filePath);
         $base64Data = base64_encode($fileBytes);

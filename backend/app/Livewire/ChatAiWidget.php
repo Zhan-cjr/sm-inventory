@@ -19,9 +19,29 @@ class ChatAiWidget extends Component
         if ($this->isOpen && empty($this->chatHistory)) {
             $this->chatHistory[] = [
                 'role' => 'assistant',
-                'content' => "Halo! Saya adalah Asisten AI Anda. Tanyakan apa saja seputar data penjualan, stok, atau pelanggan Anda."
+                'content' => "Halo! Saya Asisten AI SM Inventory. Tanyakan apa saja seputar penjualan, laba/HPP, stok barang, PO, atau hasil sidak SO."
             ];
         }
+    }
+
+    public function closeChat()
+    {
+        $this->isOpen = false;
+    }
+
+    public function clearChat()
+    {
+        $this->chatHistory = [[
+            'role' => 'assistant',
+            'content' => "Obrolan direset. Silakan ajukan pertanyaan baru seputar data toko Anda."
+        ]];
+        $this->dispatch('chat-updated');
+    }
+
+    public function askQuick(string $prompt)
+    {
+        $this->question = $prompt;
+        $this->ask();
     }
 
     public function ask()
