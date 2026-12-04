@@ -12,15 +12,20 @@ use Illuminate\Support\Facades\Log;
 class DynamicMinMaxService
 {
     const DEFAULT_LEAD_TIME_DAYS = 3;
-    const MAX_HOLDING_DAYS = 45; // Plafon atas anti-overstock (maks 45 hari ADS)
-    const MAX_MIN_DAYS = 20;     // Plafon atas untuk min (maks 20 hari ADS)
+    const MAX_HOLDING_DAYS = 45;     // Plafon atas anti-overstock (maks 45 hari ADS)
+    const MAX_MIN_DAYS = 20;         // Plafon atas untuk min (maks 20 hari ADS)
+    const NEW_PRODUCT_GRACE_DAYS = 45; // Masa trial produk baru: jangan nolkan Min/Max manual jika belum ada jual
+    const MIN_PRO_RATA_DAYS = 7;     // Pembagi hari minimal untuk produk/cabang umur < 30 hari agar aman dari spike
 
     /**
      * Calculate and update Min-Max dynamically for all products in a branch, or a specific product/supplier.
      *
+     * Menggunakan Rolling 30 Hari Terakhir (periode 0) + bulan-bulan aktif sebelumnya (maks 12 periode),
+     * dengan penanganan khusus cabang baru migrasi dan produk baru.
+     *
      * @param string $branchId
      * @param string|null $productId
-     * @param int $monthsCount Number of months to evaluate (default 12)
+     * @param int $monthsCount Number of periods to evaluate (default 12)
      * @param string|null $supplierId
      * @param string|null $supplierDivisionId
      * @return array Summary of recalculation
@@ -38,59 +43,98 @@ class DynamicMinMaxService
             throw new \InvalidArgumentException("Branch not found: {$branchId}");
         }
 
+        $now = Carbon::now();
+        $rolling30Start = $now->copy()->subDays(30);
+
         // 1. Determine the earliest live transaction date in SM Inventory for this branch
-        $earliestLiveTx = DB::table('transactions')
+        $earliestLiveTx = DB::table('all_sales_items')
             ->where('branch_id', $branchId)
-            ->where(function ($q) {
-                $q->where('is_voided', 0)->orWhereNull('is_voided');
-            })
-            ->min('created_at');
+            ->min('transaction_date');
+
+        if (!$earliestLiveTx) {
+            $earliestLiveTx = DB::table('transactions')
+                ->where('branch_id', $branchId)
+                ->where(function ($q) {
+                    $q->where('is_voided', 0)->orWhereNull('is_voided');
+                })
+                ->min('created_at');
+        }
 
         $earliestLiveDate = $earliestLiveTx ? Carbon::parse($earliestLiveTx)->startOfMonth() : null;
 
-        // 2. Build the list of evaluation periods (e.g. past 12 completed months)
+        // 2. Periode 0 = Rolling 30 hari terakhir (live POS + E-Commerce)
+        $rolling30Sales = [];
+        $productFirstLiveSale = [];
+
+        $rollingQuery = DB::table('all_sales_items')
+            ->where('branch_id', $branchId)
+            ->where('transaction_date', '>=', $rolling30Start)
+            ->whereNotNull('product_id')
+            ->select(
+                'product_id',
+                DB::raw('SUM(quantity) as total_qty'),
+                DB::raw('MIN(transaction_date) as first_sale_at')
+            )
+            ->groupBy('product_id');
+
+        if ($productId) {
+            $rollingQuery->where('product_id', $productId);
+        }
+
+        foreach ($rollingQuery->get() as $r) {
+            $rolling30Sales[$r->product_id] = max(0.0, (float)$r->total_qty);
+            if ($r->first_sale_at) {
+                $productFirstLiveSale[$r->product_id] = Carbon::parse($r->first_sale_at);
+            }
+        }
+
+        // 3. Build historical completed monthly periods (1 .. monthsCount - 1) sebelum jendela rolling 30 hari
+        //    agar tidak terjadi double-counting antara periode rolling 30 hari dan bulan kalender sebelumnya.
         $periods = [];
-        $current = Carbon::now()->startOfMonth();
-        for ($i = 1; $i <= $monthsCount; $i++) {
-            $dt = $current->copy()->subMonths($i);
-            $periods[] = [
+        $anchorMonth = $rolling30Start->copy()->startOfMonth();
+        for ($i = 1; $i < $monthsCount; $i++) {
+            $dt = $anchorMonth->copy()->subMonths($i);
+            $periods[$i] = [
                 'year' => $dt->year,
                 'month' => $dt->month,
+                'start_of_month' => $dt->copy()->startOfMonth(),
+                'end_of_month' => $dt->copy()->endOfMonth(),
                 'is_live' => $earliestLiveDate && $dt->greaterThanOrEqualTo($earliestLiveDate),
             ];
         }
 
-        // 3. Aggregate monthly sales for each period across products
+        // 4. Aggregate historical monthly sales for periods 1 .. monthsCount - 1
         // Structure: $productMonthlySales[product_id][period_index] = qty
         $productMonthlySales = [];
+        $productEarliestHistMonth = [];
 
         foreach ($periods as $idx => $p) {
             $year = $p['year'];
             $month = $p['month'];
 
             if ($p['is_live']) {
-                // Fetch from live SM Inventory POS transactions
-                $query = DB::table('transaction_items')
-                    ->join('transactions', 'transaction_items.transaction_id', '=', 'transactions.id')
-                    ->where('transactions.branch_id', $branchId)
-                    ->where(function ($q) {
-                        $q->where('transactions.is_voided', 0)->orWhereNull('transactions.is_voided');
-                    })
-                    ->whereYear('transactions.created_at', $year)
-                    ->whereMonth('transactions.created_at', $month)
-                    ->select('transaction_items.product_id', DB::raw('SUM(transaction_items.quantity) as total_qty'))
-                    ->groupBy('transaction_items.product_id');
+                $query = DB::table('all_sales_items')
+                    ->where('branch_id', $branchId)
+                    ->whereNotNull('product_id')
+                    ->whereYear('transaction_date', $year)
+                    ->whereMonth('transaction_date', $month)
+                    ->select('product_id', DB::raw('SUM(quantity) as total_qty'))
+                    ->groupBy('product_id');
 
                 if ($productId) {
-                    $query->where('transaction_items.product_id', $productId);
+                    $query->where('product_id', $productId);
                 }
 
-                $rows = $query->get();
-                foreach ($rows as $r) {
-                    $productMonthlySales[$r->product_id][$idx] = (float)$r->total_qty;
+                foreach ($query->get() as $r) {
+                    $qty = max(0.0, (float)$r->total_qty);
+                    $productMonthlySales[$r->product_id][$idx] = $qty;
+                    if ($qty > 0) {
+                        if (!isset($productEarliestHistMonth[$r->product_id]) || $p['start_of_month']->lt($productEarliestHistMonth[$r->product_id])) {
+                            $productEarliestHistMonth[$r->product_id] = $p['start_of_month'];
+                        }
+                    }
                 }
             } else {
-                // Fetch from historical migration table
                 $query = DB::table('product_monthly_sales_histories')
                     ->where('branch_id', $branchId)
                     ->where('year', $year)
@@ -102,14 +146,19 @@ class DynamicMinMaxService
                     $query->where('product_id', $productId);
                 }
 
-                $rows = $query->get();
-                foreach ($rows as $r) {
-                    $productMonthlySales[$r->product_id][$idx] = (float)$r->total_qty;
+                foreach ($query->get() as $r) {
+                    $qty = max(0.0, (float)$r->total_qty);
+                    $productMonthlySales[$r->product_id][$idx] = $qty;
+                    if ($qty > 0) {
+                        if (!isset($productEarliestHistMonth[$r->product_id]) || $p['start_of_month']->lt($productEarliestHistMonth[$r->product_id])) {
+                            $productEarliestHistMonth[$r->product_id] = $p['start_of_month'];
+                        }
+                    }
                 }
             }
         }
 
-        // 4. Query stocks to update
+        // 5. Query stocks to update
         $stocksQuery = Stock::where('stocks.branch_id', $branchId)->with(['product']);
         if ($productId) {
             $stocksQuery->where('stocks.product_id', $productId);
@@ -135,16 +184,63 @@ class DynamicMinMaxService
         $stocks = $stocksQuery->get();
 
         $updatedCount = 0;
+        $skippedNewCount = 0;
         $itemsRecalculated = [];
         $bulkUpdates = [];
 
         foreach ($stocks as $stock) {
             $pId = $stock->product_id;
 
-            // Fill 0 for any missing months in the evaluation period
+            // Tentukan tanggal mulai aktif produk di cabang ini (paling awal antara histori jual, live jual, atau created_at stok)
+            $candidates = [];
+            if ($stock->created_at) {
+                $candidates[] = Carbon::parse($stock->created_at);
+            }
+            if (isset($productFirstLiveSale[$pId])) {
+                $candidates[] = $productFirstLiveSale[$pId];
+            }
+            if (isset($productEarliestHistMonth[$pId])) {
+                $candidates[] = $productEarliestHistMonth[$pId];
+            }
+
+            $activeStartDate = null;
+            foreach ($candidates as $cand) {
+                if ($activeStartDate === null || $cand->lt($activeStartDate)) {
+                    $activeStartDate = $cand;
+                }
+            }
+
+            $activeDays = $activeStartDate ? max(1, (int)$activeStartDate->diffInDays($now)) : ($monthsCount * 30);
+            $rollingQty = $rolling30Sales[$pId] ?? 0.0;
+            $hasHistoricalSales = isset($productEarliestHistMonth[$pId]);
+            $hasAnySales = $rollingQty > 0 || $hasHistoricalSales;
+
+            // Fase 1 Produk Baru (Masa Trial / Grace Period < 45 hari & belum ada penjualan):
+            // Pertahankan Min/Max manual awal yang sudah diinput MD/Purchasing (jangan dinolkan)
+            if (!$hasAnySales && $activeDays < self::NEW_PRODUCT_GRACE_DAYS && ((float)$stock->min_qty > 0 || (float)$stock->max_qty > 0)) {
+                $skippedNewCount++;
+                continue;
+            }
+
+            // Bangun deret penjualan hanya untuk periode aktif produk di cabang
             $salesSeries = [];
-            for ($idx = 0; $idx < $monthsCount; $idx++) {
-                $salesSeries[] = $productMonthlySales[$pId][$idx] ?? 0.0;
+            if ($hasAnySales && !$hasHistoricalSales && $activeDays < 30) {
+                // Fase 2 Produk/Cabang Baru (< 30 hari & sudah mulai laku):
+                // Pro-rata harian dengan batas bawah 7 hari agar aman dari lonjakan hari ke-1
+                $effectiveDays = max(self::MIN_PRO_RATA_DAYS, $activeDays);
+                $proRataMonthly = ($rollingQty / $effectiveDays) * 30.0;
+                $salesSeries[] = $proRataMonthly;
+            } else {
+                // Periode 0: Rolling 30 hari terakhir
+                $salesSeries[] = $rollingQty;
+
+                // Periode 1..N-1: hanya ikutkan bulan historis di mana produk/cabang sudah aktif minimal 7 hari
+                foreach ($periods as $idx => $p) {
+                    $qty = $productMonthlySales[$pId][$idx] ?? 0.0;
+                    if ($qty > 0 || $activeStartDate === null || $p['end_of_month']->gt($activeStartDate->copy()->addDays(7))) {
+                        $salesSeries[] = $qty;
+                    }
+                }
             }
 
             // Lead time & Target Inventory Days mengacu ke hierarki Supplier / Sub-Divisi / Cabang
@@ -341,7 +437,13 @@ class DynamicMinMaxService
         $ltFactor = $leadTimeDays / 30.0;
 
         // 4. Safety Stock (SS) = SD * sqrt(LT / 30)
+        //    Saat periode aktif masih sedikit (N < 3, misal produk/cabang baru), SD belum stabil (atau 0),
+        //    sehingga gunakan fallback konservatif 50% dari kebutuhan Lead Time.
         $safetyStock = (int)ceil($stdDev * sqrt($ltFactor));
+        if ($n < 3) {
+            $fallbackSS = (int)ceil(0.5 * $ads * max(1, $leadTimeDays));
+            $safetyStock = max($safetyStock, $fallbackSS);
+        }
 
         // 5. Raw Min = (Avg * (LT / 30)) + SS [Mengamankan toko selama waktu kirim Lead Time]
         $rawMin = (int)ceil(($avg * $ltFactor) + $safetyStock);
