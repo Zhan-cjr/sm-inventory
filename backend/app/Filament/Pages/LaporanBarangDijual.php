@@ -225,6 +225,23 @@ class LaporanBarangDijual extends Page implements HasTable
                             $query->whereHas('product', fn ($q) => $q->where('supplier_id', $data['value']));
                         }
                     }),
+                SelectFilter::make('product_type')
+                    ->label('Tipe Produk')
+                    ->options([
+                        'physical' => 'Barang Fisik (Non-Digital)',
+                        'digital' => 'Produk Digital (PPOB)',
+                        'all' => 'Semua Tipe Produk',
+                    ])
+                    ->default('physical')
+                    ->selectablePlaceholder(false)
+                    ->query(function (Builder $query, array $data) {
+                        $type = $data['value'] ?? 'physical';
+                        if ($type === 'physical') {
+                            $query->whereHas('product', fn ($q) => $q->where(fn ($sub) => $sub->where('product_type', '!=', 'digital')->orWhereNull('product_type')));
+                        } elseif ($type === 'digital') {
+                            $query->whereHas('product', fn ($q) => $q->where('product_type', 'digital'));
+                        }
+                    }),
                 SelectFilter::make('source')
                     ->label('Sumber')
                     ->options([

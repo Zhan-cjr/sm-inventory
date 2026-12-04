@@ -1101,6 +1101,13 @@ class ReportPrintController extends Controller
                 $q->where('supplier_id', $filters['supplier_id']['value']);
             });
         }
+
+        $productType = $filters['product_type']['value'] ?? 'physical';
+        if ($productType === 'physical') {
+            $query->whereHas('product', fn ($q) => $q->where(fn ($sub) => $sub->where('product_type', '!=', 'digital')->orWhereNull('product_type')));
+        } elseif ($productType === 'digital') {
+            $query->whereHas('product', fn ($q) => $q->where('product_type', 'digital'));
+        }
         
         if ($searchQuery = request()->input('tableSearchQuery')) {
             $query->where(function($q) use ($searchQuery) {
