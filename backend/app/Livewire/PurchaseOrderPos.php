@@ -74,6 +74,10 @@ class PurchaseOrderPos extends Component implements HasActions, HasForms
     public string $approvalDecisionAction = 'approve';
     public string $approvalDecisionNotes = '';
 
+    public bool $showStockCardModal = false;
+    public ?string $stockCardProductId = null;
+    public string $stockCardProductName = '';
+
     public const OVER_ORDER_REASON_PRESETS = [
         'CARTON_PACK' => '📦 Pembulatan Kemasan Dus / Karton dari Pabrik',
         'PROMO_SUPPLIER' => '🏷️ Promo Supplier (Diskon Ekstra / Bonus Barang)',
@@ -1626,6 +1630,41 @@ class PurchaseOrderPos extends Component implements HasActions, HasForms
             }
         }
 
+        // Konteks tambahan untuk item Slow Moving / OOS: tanggal terakhir terjual, lama kosong, dan penjualan 6 bulan terakhir
+        $lastSaleDate = null;
+        $daysSinceLastSale = null;
+        $sales180d = null;
+        if (($isSlowMovingAlert || $isOosWithHistory) && $branchId) {
+            $salesMeta = \Illuminate\Support\Facades\DB::table('all_sales_items')
+                ->where('branch_id', $branchId)
+                ->where('product_id', $product->id)
+                ->where('quantity', '>', 0)
+                ->selectRaw('MAX(transaction_date) as last_sale_at, SUM(CASE WHEN transaction_date >= ? THEN quantity ELSE 0 END) as qty_180d', [
+                    now()->subDays(180)->toDateTimeString(),
+                ])
+                ->first();
+
+            $live180d = (float) ($salesMeta->qty_180d ?? 0);
+            if (!empty($salesMeta->last_sale_at)) {
+                $lastSaleCarbon = \Carbon\Carbon::parse($salesMeta->last_sale_at);
+                $lastSaleDate = $lastSaleCarbon->format('d/m/Y');
+                $daysSinceLastSale = (int) $lastSaleCarbon->diffInDays(now());
+            }
+
+            // Gabungkan histori migrasi jika cabang live < 180 hari
+            $hist180d = 0.0;
+            if (!$earliestLive || $earliestLive->gt(now()->subDays(180))) {
+                $sixMonthsAgo = now()->subMonths(6)->startOfMonth();
+                $hist180d = (float) \Illuminate\Support\Facades\DB::table('product_monthly_sales_histories')
+                    ->where('branch_id', $branchId)
+                    ->where('product_id', $product->id)
+                    ->whereRaw('(year * 100 + month) >= ?', [(int) $sixMonthsAgo->format('Ym')])
+                    ->when($earliestLive, fn ($q) => $q->whereRaw('(year * 100 + month) < ?', [(int) $earliestLive->format('Ym')]))
+                    ->sum('quantity_sold');
+            }
+            $sales180d = (int) round($live180d + $hist180d);
+        }
+
         $d1 = $customDiscounts['discount_1'] ?? 0;
         $d2 = $customDiscounts['discount_2'] ?? 0;
         $d3 = $customDiscounts['discount_3'] ?? 0;
@@ -1682,9 +1721,26 @@ class PurchaseOrderPos extends Component implements HasActions, HasForms
             'last_return' => $lastReturn,
             'is_empty_due_to_return' => $isEmptyDueToReturn,
             'is_slow_moving_alert' => $isSlowMovingAlert,
+            'last_sale_date' => $lastSaleDate,
+            'days_since_last_sale' => $daysSinceLastSale,
+            'sales_180d' => $sales180d,
             'promo_note' => $promoNote,
             'over_order_reason' => null,
         ];
+    }
+
+    public function openStockCardModal(string $productId, string $productName = ''): void
+    {
+        $this->stockCardProductId = $productId;
+        $this->stockCardProductName = $productName;
+        $this->showStockCardModal = true;
+    }
+
+    public function closeStockCardModal(): void
+    {
+        $this->showStockCardModal = false;
+        $this->stockCardProductId = null;
+        $this->stockCardProductName = '';
     }
 
     public function discontinueBranchProduct($productId)

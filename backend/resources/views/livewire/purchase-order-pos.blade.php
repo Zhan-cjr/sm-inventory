@@ -525,8 +525,19 @@
                         @if(in_array('barcode', $visibleColumns)) <td class="pos-grid-td">{{ $item['barcode'] }}</td> @endif
                         @if(in_array('name', $visibleColumns)) 
                             <td class="pos-grid-td" style="font-weight: 500; min-width: 20rem;">
-                                <div style="white-space: normal; word-break: break-word; line-height: 1.35;">
-                                    {{ $item['name'] }}
+                                <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 0.45rem;">
+                                    <div style="white-space: normal; word-break: break-word; line-height: 1.35; flex: 1;">
+                                        {{ $item['name'] }}
+                                    </div>
+                                    <button type="button"
+                                            wire:click="openStockCardModal('{{ $item['product_id'] }}', @js($item['name']))"
+                                            style="flex-shrink: 0; cursor: pointer; display: inline-flex; align-items: center; gap: 0.25rem; font-size: 0.68rem; font-weight: 600; padding: 0.15rem 0.45rem; border-radius: 0.375rem; background-color: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; transition: all 0.15s; white-space: nowrap;"
+                                            onmouseover="this.style.backgroundColor='#2563eb'; this.style.color='#ffffff';"
+                                            onmouseout="this.style.backgroundColor='#eff6ff'; this.style.color='#1d4ed8';"
+                                            title="Lihat mutasi keluar-masuk Kartu Stok produk ini di cabang terpilih">
+                                        <svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+                                        Kartu Stok
+                                    </button>
                                 </div>
 
                                 {{-- Promo Supplier Badge --}}
@@ -567,25 +578,42 @@
                                         </span>
                                     </div>
                                 @elseif(!empty($item['is_slow_moving_alert']))
-                                    {{-- Smart Badge 2: Slow Moving / Penjualan Lesu --}}
+                                    {{-- Smart Badge 2: Slow Moving / Kosong Lama --}}
+                                    @php
+                                        $isOutOfStockLong = ((float)($item['stock'] ?? 0) <= 0) && !empty($item['last_sale_date']);
+                                        $sales180 = (int)($item['sales_180d'] ?? 0);
+                                        $sales90 = (int)($item['sales_90d'] ?? 0);
+                                    @endphp
                                     <div style="margin-top: 0.35rem; display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
-                                        <span style="display: inline-flex; align-items: center; gap: 0.25rem; font-size: 0.7rem; font-weight: 600; padding: 0.15rem 0.5rem; border-radius: 0.375rem; background-color: #fef3c7; color: #92400e; border: 1px solid #fde68a;"
-                                              title="Produk slow-moving: Penjualan 30 hari hanya {{ $item['avg_bln'] }} pcs sementara sisa stok masih {{ $item['stock'] }} pcs. Disarankan tidak order untuk menjaga arus kas.">
-                                            <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" fill="currentColor" viewBox="0 0 16 16"><path d="M8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14zm0 1A8 8 0 1 0 8 0a8 8 0 0 0 0 16z"/><path d="m8.93 6.588-2.29.287-.082.38.45.083c.294.07.352.176.288.469l-.738 3.468c-.194.897.105 1.319.808 1.319.545 0 1.178-.252 1.465-.598l.088-.416c-.2.176-.492.246-.686.246-.275 0-.375-.193-.304-.533L8.93 6.588zM9 4.5a1 1 0 1 1-2 0 1 1 0 0 1 2 0z"/></svg>
-                                            @if($item['avg_bln'] <= 0)
-                                                Slow Moving (Sales 90 HR: {{ (int)($item['sales_90d'] ?? 0) }} pcs) — Disarankan Tinjau Ulang
-                                            @else
-                                                Slow Moving ({{ !empty($item['is_sales_from_history']) ? 'Histori' : 'Sales' }} 30 HR: {{ $item['avg_bln'] }} pcs) — Disarankan Tinjau Ulang
-                                            @endif
-                                        </span>
-                                        <button type="button" 
-                                                wire:click="updateRow({{ $index }}, 'qty', 0)"
-                                                style="cursor: pointer; font-size: 0.68rem; font-weight: 600; padding: 0.15rem 0.45rem; border-radius: 0.25rem; background-color: #fffbeb; color: #b45309; border: 1px solid #fcd34d; transition: background 0.15s;"
-                                                onmouseover="this.style.backgroundColor='#d97706'; this.style.color='#ffffff';"
-                                                onmouseout="this.style.backgroundColor='#fffbeb'; this.style.color='#b45309';"
-                                                title="Klik untuk mengubah Qty Pesan menjadi 0">
-                                            Set Qty 0
-                                        </button>
+                                        @if($isOutOfStockLong)
+                                            <span style="display: inline-flex; align-items: center; gap: 0.25rem; font-size: 0.7rem; font-weight: 600; padding: 0.15rem 0.5rem; border-radius: 0.375rem; background-color: #fef3c7; color: #92400e; border: 1px solid #fde68a;"
+                                                  title="Stok habis sejak penjualan terakhir {{ $item['last_sale_date'] }} ({{ $item['days_since_last_sale'] }} hari lalu). Penjualan 90 hari: {{ $sales90 }} pcs, 6 bulan terakhir: {{ $sales180 }} pcs. Cek Kartu Stok untuk memastikan apakah layak order ulang.">
+                                                <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" fill="currentColor" viewBox="0 0 16 16"><path d="M8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14zm0 1A8 8 0 1 0 8 0a8 8 0 0 0 0 16z"/><path d="m8.93 6.588-2.29.287-.082.38.45.083c.294.07.352.176.288.469l-.738 3.468c-.194.897.105 1.319.808 1.319.545 0 1.178-.252 1.465-.598l.088-.416c-.2.176-.492.246-.686.246-.275 0-.375-.193-.304-.533L8.93 6.588zM9 4.5a1 1 0 1 1-2 0 1 1 0 0 1 2 0z"/></svg>
+                                                Kosong sejak {{ $item['last_sale_date'] }} ({{ $item['days_since_last_sale'] }} hr lalu) &bull; 90hr: {{ $sales90 }} &bull; 6 Bln: {{ $sales180 }} pcs
+                                            </span>
+                                        @else
+                                            <span style="display: inline-flex; align-items: center; gap: 0.25rem; font-size: 0.7rem; font-weight: 600; padding: 0.15rem 0.5rem; border-radius: 0.375rem; background-color: #fef3c7; color: #92400e; border: 1px solid #fde68a;"
+                                                  title="Produk slow-moving: Penjualan 30 hari {{ $item['avg_bln'] }} pcs, 90 hari {{ $sales90 }} pcs, 6 bulan {{ $sales180 }} pcs. Sisa stok {{ $item['stock'] }} pcs.">
+                                                <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" fill="currentColor" viewBox="0 0 16 16"><path d="M8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14zm0 1A8 8 0 1 0 8 0a8 8 0 0 0 0 16z"/><path d="m8.93 6.588-2.29.287-.082.38.45.083c.294.07.352.176.288.469l-.738 3.468c-.194.897.105 1.319.808 1.319.545 0 1.178-.252 1.465-.598l.088-.416c-.2.176-.492.246-.686.246-.275 0-.375-.193-.304-.533L8.93 6.588zM9 4.5a1 1 0 1 1-2 0 1 1 0 0 1 2 0z"/></svg>
+                                                @if(!empty($item['last_sale_date']))
+                                                    Slow Moving (90hr: {{ $sales90 }} &bull; 6 Bln: {{ $sales180 }} pcs &bull; Jual terakhir: {{ $item['last_sale_date'] }})
+                                                @elseif($item['avg_bln'] <= 0)
+                                                    Slow Moving (Sales 90 HR: {{ $sales90 }} pcs &bull; 6 Bln: {{ $sales180 }} pcs) — Disarankan Tinjau Ulang
+                                                @else
+                                                    Slow Moving ({{ !empty($item['is_sales_from_history']) ? 'Histori' : 'Sales' }} 30 HR: {{ $item['avg_bln'] }} pcs &bull; 6 Bln: {{ $sales180 }} pcs) — Disarankan Tinjau Ulang
+                                                @endif
+                                            </span>
+                                        @endif
+                                        @if(!$readOnly)
+                                            <button type="button" 
+                                                    wire:click="updateRow({{ $index }}, 'qty', 0)"
+                                                    style="cursor: pointer; font-size: 0.68rem; font-weight: 600; padding: 0.15rem 0.45rem; border-radius: 0.25rem; background-color: #fffbeb; color: #b45309; border: 1px solid #fcd34d; transition: background 0.15s;"
+                                                    onmouseover="this.style.backgroundColor='#d97706'; this.style.color='#ffffff';"
+                                                    onmouseout="this.style.backgroundColor='#fffbeb'; this.style.color='#b45309';"
+                                                    title="Klik untuk mengubah Qty Pesan menjadi 0">
+                                                Set Qty 0
+                                            </button>
+                                        @endif
                                     </div>
                                 @endif
                             </td> 
@@ -1408,7 +1436,73 @@
         transition: background-color 0.15s;
     }
     .pos-btn-danger:hover { background-color: #4338ca; }
+
+    .po-stockcard-modal-box {
+        width: 100%;
+        max-width: 960px;
+        max-height: 90vh;
+        border-radius: 1rem;
+        background-color: #ffffff;
+        color: #111827;
+        box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.35);
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        border: 1px solid #e5e7eb;
+    }
+    .dark .po-stockcard-modal-box {
+        background-color: #111827 !important;
+        color: #f9fafb !important;
+        border-color: #374151 !important;
+    }
+    .po-stockcard-modal-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 1rem 1.25rem;
+        border-bottom: 1px solid #e5e7eb;
+        background-color: #ffffff;
+    }
+    .dark .po-stockcard-modal-header {
+        background-color: #111827 !important;
+        border-color: #374151 !important;
+    }
+    .po-stockcard-modal-body {
+        padding: 1rem 1.25rem;
+        overflow-y: auto;
+        flex: 1;
+        background-color: #ffffff;
+    }
+    .dark .po-stockcard-modal-body {
+        background-color: #111827 !important;
+    }
 </style>
+
+{{-- Modal Shortcut Kartu Stok 1-Klik --}}
+@if($showStockCardModal && $stockCardProductId)
+    <div style="position: fixed; inset: 0; z-index: 99999; background: rgba(15, 23, 42, 0.6); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; padding: 1rem;"
+         wire:click.self="closeStockCardModal">
+        <div class="po-stockcard-modal-box">
+            <div class="po-stockcard-modal-header">
+                <h3 style="margin: 0; font-size: 1.05rem; font-weight: 800; color: inherit;">
+                    Kartu Stok: {{ $stockCardProductName }}
+                </h3>
+                <button type="button"
+                        wire:click="closeStockCardModal"
+                        style="background: transparent; border: none; color: #64748b; cursor: pointer; padding: 0.25rem; border-radius: 0.5rem; display: flex; align-items: center; justify-content: center;"
+                        title="Tutup">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+                </button>
+            </div>
+            <div class="po-stockcard-modal-body">
+                @php
+                    $resolvedStockCardBranchId = auth()->user()?->branch_id ?: $this->branch_id;
+                @endphp
+                @livewire(\App\Livewire\StockCard::class, ['productId' => $stockCardProductId, 'branchId' => $resolvedStockCardBranchId], key('po-stock-card-' . $stockCardProductId . '-' . ($resolvedStockCardBranchId ?? 'all')))
+            </div>
+        </div>
+    </div>
+@endif
 </div>
 
 
