@@ -214,9 +214,23 @@ class ShiftController extends Controller
                     'status' => 'OPEN'
                 ]);
 
+                // Adopsi transaksi offline (shift_id = NULL) milik kasir & terminal ini pada hari yang sama
+                // yang mungkin sudah tersinkron sesaat sebelum shift resmi terbuka di server (mencegah Shift "Unk" & selisih EOD)
+                $orphanQuery = Transaction::where('cashier_id', $user->id)
+                    ->where('terminal_id', $terminalId)
+                    ->whereNull('shift_id')
+                    ->whereBetween('transaction_date', [$todayStart, $todayEnd]);
+
+                $earliestOrphanDate = (clone $orphanQuery)->min('transaction_date');
+                $adoptedCount = $orphanQuery->update(['shift_id' => $shift->id]);
+
+                if ($adoptedCount > 0 && $earliestOrphanDate && Carbon::parse($earliestOrphanDate)->lt($shift->start_time)) {
+                    $shift->update(['start_time' => $earliestOrphanDate]);
+                }
+
                 return response()->json([
                     'message' => 'Shift berhasil dibuka.',
-                    'shift' => $shift
+                    'shift' => $shift->fresh()
                 ]);
             });
         } finally {

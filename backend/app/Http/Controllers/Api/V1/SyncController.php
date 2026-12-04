@@ -86,6 +86,9 @@ class SyncController extends Controller
                     }
 
                     $shiftId = $txData['shiftId'] ?? null;
+                    if ($shiftId && (!\Illuminate\Support\Str::isUuid((string) $shiftId) || !\App\Models\Shift::where('id', $shiftId)->exists())) {
+                        $shiftId = null;
+                    }
                     if (!$shiftId && !empty($txData['terminalId'])) {
                         // 1. Find any open shift on this terminal for this cashier
                         $activeShift = \App\Models\Shift::where('terminal_id', $txData['terminalId'])
@@ -102,6 +105,16 @@ class SyncController extends Controller
                                     $q->whereNull('end_time')->orWhere('end_time', '>=', $txDate);
                                 })
                                 ->latest('start_time')
+                                ->first();
+                        }
+
+                        // 3. Fallback: same cashier & terminal on the same date (handles offline tx made minutes before shift synced online)
+                        if (!$activeShift) {
+                            $txDay = \Carbon\Carbon::parse($txDate)->toDateString();
+                            $activeShift = \App\Models\Shift::where('terminal_id', $txData['terminalId'])
+                                ->where('user_id', $user->id)
+                                ->whereDate('start_time', $txDay)
+                                ->orderBy('start_time')
                                 ->first();
                         }
 
