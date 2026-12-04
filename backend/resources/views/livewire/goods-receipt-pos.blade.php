@@ -612,7 +612,7 @@
                             <input onfocus="this.select()" type="number" step="any" id="qty-{{ $index }}" class="pos-input pos-grid-input {{ $isQtyDisabled ? 'bg-gray-100 dark:bg-gray-700 cursor-not-allowed opacity-80' : '' }}" style="text-align: right; font-weight: 700; color: {{ ($item['qty_ordered'] > 0 && $item['qty_received'] != $item['qty_ordered']) ? '#ef4444' : '#2563eb' }};" 
                                    x-data="{ val: @entangle('cart.' . $index . '.qty_received') }"
                                    x-init="$el.value = val ?? 0"
-                                   x-effect="if (document.activeElement !== $el) $el.value = val ?? 0"
+                                   x-effect="let v = val ?? 0; if (document.activeElement !== $el) $el.value = v"
                                    @change="$wire.updateRow({{ $index }}, 'qty_received', $el.value)"
                                    x-on:keydown.space.prevent="openCalc($event)"
                                    title="{{ $isPoBound ? ($canBypassPo ? 'Otorisasi Bypass PO Aktif: Anda dapat mengubah Qty Terima' : 'Qty dikunci dari Cek Gudang / PO. Memerlukan izin Bypass Wajib PO.') : '' }}"
@@ -671,7 +671,7 @@
                                 <input type="number" step="any" class="pos-input pos-grid-input {{ $item['margin_gol_1'] < 0 ? 'text-red-500' : 'text-green-600' }} font-medium" style="text-align: right; width: 100%;" 
                                        x-data="{ val: @entangle('cart.' . $index . '.margin_gol_1') }"
                                        x-init="$el.value = val ?? 0"
-                                       x-effect="if (document.activeElement !== $el) $el.value = val ?? 0"
+                                       x-effect="let v = val ?? 0; if (document.activeElement !== $el) $el.value = v"
                                        @change="$wire.updateRow({{ $index }}, 'margin_gol_1', $el.value)"
                                        x-on:keydown.space.prevent="openCalc($event)">
                             @else
@@ -698,7 +698,7 @@
                                 <input type="number" step="any" class="pos-input pos-grid-input {{ ($item['margin_gol_2'] ?? 0) < 0 ? 'text-red-500' : 'text-green-600' }} font-medium" style="text-align: right; width: 100%;" 
                                        x-data="{ val: @entangle('cart.' . $index . '.margin_gol_2') }"
                                        x-init="$el.value = val ?? 0"
-                                       x-effect="if (document.activeElement !== $el) $el.value = val ?? 0"
+                                       x-effect="let v = val ?? 0; if (document.activeElement !== $el) $el.value = v"
                                        @change="$wire.updateRow({{ $index }}, 'margin_gol_2', $el.value)"
                                        x-on:keydown.space.prevent="openCalc($event)">
                             @else
@@ -725,7 +725,7 @@
                                 <input type="number" step="any" class="pos-input pos-grid-input {{ ($item['margin_gol_3'] ?? 0) < 0 ? 'text-red-500' : 'text-green-600' }} font-medium" style="text-align: right; width: 100%;" 
                                        x-data="{ val: @entangle('cart.' . $index . '.margin_gol_3') }"
                                        x-init="$el.value = val ?? 0"
-                                       x-effect="if (document.activeElement !== $el) $el.value = val ?? 0"
+                                       x-effect="let v = val ?? 0; if (document.activeElement !== $el) $el.value = v"
                                        @change="$wire.updateRow({{ $index }}, 'margin_gol_3', $el.value)"
                                        x-on:keydown.space.prevent="openCalc($event)">
                             @else
@@ -780,7 +780,7 @@
                                        class="pos-input font-bold" style="text-align: right; width: 100%;" 
                                        x-data="{ val: @entangle('cart.' . $index . '.subtotal') }"
                                        x-init="$el.value = val ?? 0"
-                                       x-effect="if (document.activeElement !== $el) $el.value = val ?? 0"
+                                       x-effect="let v = val ?? 0; if (document.activeElement !== $el) $el.value = v"
                                        @change="$wire.updateRow({{ $index }}, 'subtotal', $el.value)"
                                        onfocus="this.select()"
                                        x-on:keydown.space.prevent="openCalc($event)"
