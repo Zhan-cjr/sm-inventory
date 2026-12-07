@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
 export function MobileDocReviewModal({
@@ -11,7 +12,7 @@ export function MobileDocReviewModal({
 }) {
   if (!isOpen) return null;
 
-  return (
+  return createPortal(
     <div
       style={{
         position: 'fixed',
@@ -19,8 +20,8 @@ export function MobileDocReviewModal({
         left: 0,
         right: 0,
         bottom: 0,
-        background: 'rgba(0,0,0,0.75)',
-        zIndex: 9999,
+        background: 'rgba(0,0,0,0.72)',
+        zIndex: 99999,
         display: 'flex',
         justifyContent: 'center',
         alignItems: 'flex-end',
@@ -84,7 +85,7 @@ export function MobileDocReviewModal({
               <div>Tipe: <strong style={{ color: '#3b82f6' }}>{data.type}</strong></div>
               {data.supplier && <div>Supplier: <strong style={{ color: 'var(--text-main)' }}>{data.supplier}</strong></div>}
               {data.over_order_reason && (
-                <div style={{ marginTop: '6px', padding: '6px 10px', background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.25)', borderRadius: '8px', color: '#d97706', fontWeight: 600 }}>
+                <div style={{ marginTop: '6px', padding: '6px 10px', background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.25)', borderRadius: '8px', color: '#d97706', fontWeight: 600, maxHeight: '110px', overflowY: 'auto', fontSize: '0.78rem', lineHeight: 1.4 }}>
                   📝 Alasan Over-Order: &ldquo;{data.over_order_reason}&rdquo;
                 </div>
               )}
@@ -182,6 +183,7 @@ export function MobileDocReviewModal({
           </div>
         ) : null}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
