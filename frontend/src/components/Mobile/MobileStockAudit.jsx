@@ -58,6 +58,7 @@ export function MobileStockAudit({ user, authToken }) {
   const [torchSupported, setTorchSupported] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
   const scannerRef = useRef(null);
+  const cameraBoxRef = useRef(null);
   const reopenCameraAfterSaveRef = useRef(false);
   const handleBarcodeScannedRef = useRef(null);
 
@@ -238,6 +239,9 @@ export function MobileStockAudit({ user, authToken }) {
       setTorchSupported(false);
       setTorchOn(false);
 
+      // Scroll otomatis agar kotak kamera langsung terlihat di tengah layar tanpa perlu scroll manual
+      cameraBoxRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+
       try {
         const html5QrCode = new Html5Qrcode('audit-camera-reader', {
           formatsToSupport: [
@@ -288,6 +292,11 @@ export function MobileStockAudit({ user, authToken }) {
           } catch (_) {}
           return;
         }
+
+        // Scroll ulang setelah stream video ter-render agar seluruh kotak kamera pas di tengah layar
+        setTimeout(() => {
+          cameraBoxRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }, 120);
 
         // Cek apakah kamera mendukung lampu flash / torch
         try {
@@ -833,7 +842,7 @@ export function MobileStockAudit({ user, authToken }) {
 
                 {/* Camera View Box (Auto-Close saat scan, Auto-Reopen saat Simpan) */}
                 {isCameraActive && (
-                  <div style={{ border: '2px dashed #6366f1', borderRadius: '14px', padding: '0.75rem', background: 'rgba(0,0,0,0.04)' }}>
+                  <div ref={cameraBoxRef} style={{ border: '2px dashed #6366f1', borderRadius: '14px', padding: '0.75rem', background: 'rgba(0,0,0,0.04)', scrollMarginTop: '72px' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem', gap: '0.5rem', flexWrap: 'wrap' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                         <span style={{
