@@ -12,7 +12,7 @@
              @wheel.prevent="$el.scrollLeft += $event.deltaY"
              style="display: flex; flex-direction: row; align-items: center; gap: 6px; overflow-x: auto; overflow-y: hidden; flex: 1 1 0%; min-width: 0; max-width: 100%; padding: 2px 0;" 
              class="scrollbar-none scroll-smooth">
-            <template x-for="(tab, index) in tabs" :key="tab.url">
+            <template x-for="(tab, index) in tabs" :key="tab.path">
                 <div :class="tab.active ? 'filament-tab-pill is-active' : 'filament-tab-pill'"
                      style="display: inline-flex; flex-direction: row; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 8px; font-size: 12px; font-weight: 600; white-space: nowrap; flex-shrink: 0; cursor: pointer; transition: all 0.15s ease;"
                      @click="openTab(tab.url)">
@@ -101,49 +101,60 @@ function filamentMultiTabs() {
         _onClick: null,
         _onNavigated: null,
 
+        normalizePath(path) {
+            if (!path) return '/admin';
+            const clean = String(path).split('?')[0].split('#')[0].replace(/\/+$/, '');
+            return clean || '/admin';
+        },
+
         isFormTab(path) {
             if (!path) return false;
-            const clean = path.split('?')[0];
+            const clean = this.normalizePath(path);
             return clean.includes('/edit') || 
                    clean.includes('/create') || 
                    clean.endsWith('-pos') || 
                    clean.includes('create-') ||
                    /\/edit(\/|$)/.test(clean) || 
-                   /\/create(\/|$)/.test(clean);
+                   /\/create(\/|$)/.test(clean) ||
+                   /^\/admin\/[^/]+\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(\/|$)/i.test(clean) ||
+                   /^\/admin\/[^/]+\/\d+(\/|$)/.test(clean);
         },
 
         isPathBlacklisted(path) {
             if (!path) return false;
-            const clean = path.split('?')[0].replace(/\/$/, '');
+            const clean = this.normalizePath(path);
             const expiry = this.closedPaths[clean];
             return expiry && Date.now() < expiry;
         },
 
         blacklistPath(path, duration = 5000) {
             if (!path) return;
-            const clean = path.split('?')[0].replace(/\/$/, '');
+            const clean = this.normalizePath(path);
             this.closedPaths[clean] = Date.now() + duration;
         },
 
         getParentUrl(path) {
             if (!path) return '/admin';
-            const clean = path.split('?')[0].replace(/\/$/, '');
+            const clean = this.normalizePath(path);
             
             // Extract parent list resource:
             // e.g. /admin/goods-receipts/create -> /admin/goods-receipts
             // e.g. /admin/goods-receipts/5/edit -> /admin/goods-receipts
+            // e.g. /admin/purchase-orders/<uuid> -> /admin/purchase-orders
             // e.g. /admin/stock-opnames/create-pos -> /admin/stock-opnames
             let parent = clean
                 .replace(/\/create(-pos)?$/, '')
                 .replace(/\/[0-9a-zA-Z_-]+\/edit$/, '')
+                .replace(/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, '')
                 .replace(/\/\d+$/, '');
                 
             if (parent && parent !== clean && parent.startsWith('/admin')) {
-                return parent;
+                const existingParentTab = this.tabs.find(t => this.normalizePath(t.path) === parent);
+                return existingParentTab ? existingParentTab.url : parent;
             }
             
             // Fallback: look for an existing tab in this.tabs that is not a form tab
-            const existingListTab = this.tabs.find(t => !this.isFormTab(t.path) && t.path !== '/admin');
+            const existingListTab = this.tabs.find(t => !this.isFormTab(t.path) && this.normalizePath(t.path) !== '/admin');
             if (existingListTab) {
                 return existingListTab.url;
             }
@@ -182,17 +193,39 @@ function filamentMultiTabs() {
 
             this.loadTabsFromStorage();
 
-            // Intercept Batal / Cancel clicks on forms to cleanly close the form tab and return to parent tab
+            // Intercept sidebar menu clicks (activate existing tab instead of opening duplicate)
+            // and Batal / Cancel clicks on forms to cleanly close the form tab and return to parent tab
             this._onClick = (e) => {
+                // 1. Jika klik link menu di Sidebar / Header shortcut yang sudah terbuka di tab, langsung aktifkan tab tsb
+                const navLink = e.target.closest('.fi-sidebar a[href], aside a[href], .fi-topbar a[href]');
+                if (navLink && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && navLink.target !== '_blank') {
+                    try {
+                        const targetUrlObj = new URL(navLink.href, window.location.origin);
+                        if (targetUrlObj.origin === window.location.origin && targetUrlObj.pathname.startsWith('/admin')) {
+                            const targetPath = this.normalizePath(targetUrlObj.pathname);
+                            if (!targetPath.includes('/logout') && !targetPath.includes('/login')) {
+                                const existingTab = this.tabs.find(t => this.normalizePath(t.path) === targetPath);
+                                if (existingTab) {
+                                    e.preventDefault();
+                                    e.stopImmediatePropagation();
+                                    this.openTab(existingTab.url);
+                                    return;
+                                }
+                            }
+                        }
+                    } catch (_) {}
+                }
+
+                // 2. Intercept Batal / Cancel / Kembali pada halaman form
                 const btn = e.target.closest('a, button');
                 if (!btn) return;
                 const text = (btn.innerText || btn.textContent || '').trim().toLowerCase();
                 if (text === 'batal' || text === 'cancel' || text === 'kembali') {
-                    const currentPath = window.location.pathname;
+                    const currentPath = this.normalizePath(window.location.pathname);
                     if (this.isFormTab(currentPath)) {
                         this.blacklistPath(currentPath, 5000);
                         
-                        const formIdx = this.tabs.findIndex(t => t.path === currentPath || (t.active && this.isFormTab(t.path)));
+                        const formIdx = this.tabs.findIndex(t => this.normalizePath(t.path) === currentPath || (t.active && this.isFormTab(t.path)));
                         let parentUrl = null;
                         if (formIdx !== -1) {
                             const closingTab = this.tabs[formIdx];
@@ -206,8 +239,8 @@ function filamentMultiTabs() {
                             parentUrl = this.getParentUrl(currentPath);
                         }
 
-                        const parentClean = parentUrl.split('?')[0].replace(/\/$/, '');
-                        const parentTab = this.tabs.find(t => t.path === parentClean || t.url === parentUrl);
+                        const parentClean = this.normalizePath(parentUrl);
+                        const parentTab = this.tabs.find(t => this.normalizePath(t.path) === parentClean || t.url === parentUrl);
                         if (parentTab) {
                             this.tabs.forEach(t => t.active = false);
                             parentTab.active = true;
@@ -259,10 +292,10 @@ function filamentMultiTabs() {
 
         updateActiveTabUrl() {
             const currentFullUrl = window.location.pathname + window.location.search;
-            const currentPath = window.location.pathname;
+            const currentPath = this.normalizePath(window.location.pathname);
 
             const activeTab = this.tabs.find(t => t.active);
-            if (activeTab && activeTab.path === currentPath) {
+            if (activeTab && this.normalizePath(activeTab.path) === currentPath) {
                 if (activeTab.url !== currentFullUrl) {
                     activeTab.url = currentFullUrl;
                     this.saveTabsToStorage();
@@ -288,7 +321,21 @@ function filamentMultiTabs() {
             try {
                 const stored = sessionStorage.getItem(this.storageKey);
                 if (stored) {
-                    this.tabs = JSON.parse(stored);
+                    const parsed = JSON.parse(stored);
+                    if (Array.isArray(parsed)) {
+                        // Normalisasi path & hilangkan duplikat tab dengan menu/path yang sama
+                        const seen = new Set();
+                        this.tabs = [];
+                        for (const t of parsed) {
+                            const normPath = this.normalizePath(t.path || t.url);
+                            if (seen.has(normPath)) continue;
+                            seen.add(normPath);
+                            this.tabs.push({
+                                ...t,
+                                path: normPath,
+                            });
+                        }
+                    }
                 }
             } catch (e) {
                 this.tabs = [];
@@ -423,8 +470,8 @@ function filamentMultiTabs() {
         },
 
         captureCurrentPage() {
-            const currentUrl = window.location.pathname + window.location.search;
-            const currentPath = window.location.pathname;
+            const currentPath = this.normalizePath(window.location.pathname);
+            const currentUrl = currentPath + window.location.search;
 
             if (currentPath.includes('/login') || currentPath.includes('/logout')) {
                 return;
@@ -432,7 +479,7 @@ function filamentMultiTabs() {
 
             // If this path was recently closed, DO NOT capture or re-add it!
             if (this.isPathBlacklisted(currentPath)) {
-                const idx = this.tabs.findIndex(t => t.path === currentPath);
+                const idx = this.tabs.findIndex(t => this.normalizePath(t.path) === currentPath);
                 if (idx !== -1) {
                     this.tabs.splice(idx, 1);
                     this.saveTabsToStorage();
@@ -446,14 +493,13 @@ function filamentMultiTabs() {
 
             // Save currently active tab as parentUrl for new form tab
             const currentActiveTab = this.tabs.find(t => t.active);
-            const parentUrl = (currentActiveTab && currentActiveTab.path !== currentPath) ? currentActiveTab.url : null;
+            const parentUrl = (currentActiveTab && this.normalizePath(currentActiveTab.path) !== currentPath) ? currentActiveTab.url : null;
 
-            // If the user was on a form tab (edit/create) and navigated back to its parent list (via Simpan, Batal, or breadcrumb):
+            // If the user was on a form/view tab (edit/create/view) and navigated back to its parent list (via Simpan, Approve, Batal, or breadcrumb):
             if (!this.manualTabSwitch && currentActiveTab && this.isFormTab(currentActiveTab.path)) {
-                const parentPath = this.getParentUrl(currentActiveTab.path);
-                const cleanCurrent = currentPath.split('?')[0].replace(/\/$/, '');
-                if (cleanCurrent === parentPath) {
-                    const formTabIdx = this.tabs.findIndex(t => t.path === currentActiveTab.path);
+                const parentPath = this.normalizePath(this.getParentUrl(currentActiveTab.path));
+                if (currentPath === parentPath) {
+                    const formTabIdx = this.tabs.findIndex(t => this.normalizePath(t.path) === this.normalizePath(currentActiveTab.path));
                     if (formTabIdx !== -1) {
                         this.tabs.splice(formTabIdx, 1);
                     }
@@ -463,14 +509,19 @@ function filamentMultiTabs() {
 
             this.tabs.forEach(t => t.active = false);
 
-            const existingIndex = this.tabs.findIndex(t => t.path === currentPath);
+            const existingIndex = this.tabs.findIndex(t => this.normalizePath(t.path) === currentPath);
 
             if (existingIndex !== -1) {
                 this.tabs[existingIndex].active = true;
-                this.tabs[existingIndex].url = currentUrl;
+                this.tabs[existingIndex].path = currentPath;
+                // Jika kembali ke URL polos tanpa query string (mis. redirect setelah Simpan/Approve),
+                // pertahankan query string terakhir hanya jika memang berasal dari URL dengan query, atau update jika ada query baru
+                if (window.location.search) {
+                    this.tabs[existingIndex].url = currentUrl;
+                }
                 
                 // Never overwrite a list tab's title with a form title (e.g. "Ubah ...")
-                const isFormTitle = /^(ubah|edit|tambah|create|buat)\b/i.test(pageTitle);
+                const isFormTitle = /^(ubah|edit|tambah|create|buat|lihat|view)\b/i.test(pageTitle);
                 if (pageTitle && pageTitle !== 'Halaman' && (!isFormTitle || isCurrentForm)) {
                     this.tabs[existingIndex].title = pageTitle;
                 }

@@ -57,9 +57,77 @@ class AppServiceProvider extends ServiceProvider
         ini_set('memory_limit', '512M');
         
         \Filament\Tables\Table::configureUsing(function (\Filament\Tables\Table $table): void {
-            $table->filtersTriggerAction(
-                fn (\Filament\Actions\Action $action) => $action->slideOver(),
-            );
+            $table
+                ->filtersTriggerAction(
+                    fn (\Filament\Actions\Action $action) => $action->slideOver(),
+                )
+                ->persistFiltersInSession()
+                ->persistSearchInSession()
+                ->persistColumnSearchesInSession()
+                ->persistSortInSession();
+        });
+
+        // Simpan & pulihkan nomor halaman (pagination) terakhir setiap tabel Filament di session
+        \Livewire\Livewire::listen('mount', function ($component) {
+            if (
+                !($component instanceof \Filament\Tables\Contracts\HasTable) ||
+                !method_exists($component, 'getTablePaginationPageName') ||
+                !method_exists($component, 'setPage')
+            ) {
+                return null;
+            }
+
+            return function () use ($component): void {
+                try {
+                    $pageName = $component->getTablePaginationPageName();
+                    $sessionKey = 'tables.' . md5($component::class) . '_page';
+
+                    // Jika URL sudah membawa parameter ?page=..., gunakan & simpan nilai dari URL
+                    $requestedPage = request()->query($pageName);
+                    if ($requestedPage !== null && is_numeric($requestedPage)) {
+                        session()->put($sessionKey, max(1, (int) $requestedPage));
+                        return;
+                    }
+
+                    $savedPage = (int) session()->get($sessionKey, 1);
+                    if ($savedPage > 1) {
+                        $component->setPage($savedPage, $pageName);
+
+                        // Cegah mendarat di halaman kosong jika jumlah data menyusut setelah edit/approve/hapus
+                        if (method_exists($component, 'getTableRecords')) {
+                            $records = $component->getTableRecords();
+                            if ($records instanceof \Illuminate\Pagination\LengthAwarePaginator) {
+                                $lastPage = max(1, (int) $records->lastPage());
+                                if ($savedPage > $lastPage) {
+                                    $component->setPage($lastPage, $pageName);
+                                    session()->put($sessionKey, $lastPage);
+                                }
+                            }
+                        }
+                    }
+                } catch (\Throwable) {
+                    // Abaikan jika komponen memiliki tabel kustom yang belum siap saat mount
+                }
+            };
+        });
+
+        \Livewire\Livewire::listen('dehydrate', function ($component): void {
+            if (
+                !($component instanceof \Filament\Tables\Contracts\HasTable) ||
+                !method_exists($component, 'getTablePage')
+            ) {
+                return;
+            }
+
+            try {
+                $currentPage = $component->getTablePage();
+                if (is_numeric($currentPage)) {
+                    $sessionKey = 'tables.' . md5($component::class) . '_page';
+                    session()->put($sessionKey, max(1, (int) $currentPage));
+                }
+            } catch (\Throwable) {
+                // Abaikan jika pagination tidak aktif pada tabel ini
+            }
         });
 
         \Filament\Forms\Components\TextInput::macro('rupiah', function () {
