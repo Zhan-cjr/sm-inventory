@@ -54,13 +54,11 @@ export function MobileStockAudit({ user, authToken }) {
   const [searchResults, setSearchResults] = useState([]);
   const [searching, setSearching] = useState(false);
   const [isCameraActive, setIsCameraActive] = useState(false);
-  const [cameraPaused, setCameraPaused] = useState(false);
   const [cameraError, setCameraError] = useState('');
   const [torchSupported, setTorchSupported] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
   const scannerRef = useRef(null);
-  const isScanPausedRef = useRef(false);
-  const lastScanRef = useRef({ code: '', time: 0 });
+  const reopenCameraAfterSaveRef = useRef(false);
   const handleBarcodeScannedRef = useRef(null);
 
   // Selected Product for Counting
@@ -220,7 +218,7 @@ export function MobileStockAudit({ user, authToken }) {
     }
   };
 
-  // Continuous Camera Barcode Scanner (Auto-Pause & Auto-Resume)
+  // Camera Barcode Scanner (Auto-Close saat scan agar HP dingin, Auto-Reopen saat klik Simpan)
   useEffect(() => {
     const shouldRunCamera = isCameraActive && activeTab === 'active' && Boolean(activeInspection);
     if (!shouldRunCamera) {
@@ -231,6 +229,7 @@ export function MobileStockAudit({ user, authToken }) {
     }
 
     let cancelled = false;
+    let hasScanned = false;
     const timer = setTimeout(async () => {
       const container = document.getElementById('audit-camera-reader');
       if (!container || cancelled) return;
@@ -258,66 +257,29 @@ export function MobileStockAudit({ user, authToken }) {
         });
         scannerRef.current = html5QrCode;
 
-        const baseScanConfig = {
-          fps: 20,
-          qrbox: (viewfinderWidth, viewfinderHeight) => {
-            const width = Math.max(220, Math.min(Math.floor(viewfinderWidth * 0.85), 360));
-            const height = Math.max(120, Math.min(Math.floor(viewfinderHeight * 0.52), 180));
-            return { width, height };
+        await html5QrCode.start(
+          { facingMode: 'environment' },
+          {
+            fps: 10,
+            qrbox: { width: 250, height: 150 },
+            aspectRatio: 1.0,
           },
-          disableFlip: false,
-        };
+          (decodedText) => {
+            if (hasScanned || cancelled) return;
+            const code = (decodedText || '').trim();
+            if (!code) return;
+            hasScanned = true;
 
-        const onScanSuccess = (decodedText) => {
-          if (isScanPausedRef.current) return;
-          const code = (decodedText || '').trim();
-          if (!code) return;
+            try {
+              if (navigator.vibrate) navigator.vibrate(60);
+            } catch (_) {}
 
-          const now = Date.now();
-          if (lastScanRef.current.code === code && now - lastScanRef.current.time < 1200) {
-            return;
-          }
-          lastScanRef.current = { code, time: now };
-
-          // Pause decode loop saja (video tetap hidup agar fokus kamera tidak reset)
-          isScanPausedRef.current = true;
-          setCameraPaused(true);
-          try {
-            if (navigator.vibrate) navigator.vibrate(60);
-          } catch (_) {}
-          try {
-            if (scannerRef.current?.getState?.() === 2) {
-              scannerRef.current.pause(false);
-            }
-          } catch (_) {}
-
-          handleBarcodeScannedRef.current?.(code);
-        };
-
-        try {
-          await html5QrCode.start(
-            { facingMode: 'environment' },
-            {
-              ...baseScanConfig,
-              videoConstraints: {
-                facingMode: { ideal: 'environment' },
-                width: { ideal: 1280 },
-                height: { ideal: 720 },
-              },
-            },
-            onScanSuccess,
-            () => {}
-          );
-        } catch (hdErr) {
-          // Fallback jika perangkat menolak constraint resolusi HD
-          console.warn('Fallback ke konfigurasi kamera standar:', hdErr);
-          await html5QrCode.start(
-            { facingMode: 'environment' },
-            baseScanConfig,
-            onScanSuccess,
-            () => {}
-          );
-        }
+            // Tutup kamera segera agar HP tidak panas saat hitung & input qty, lalu buka lagi otomatis setelah Simpan
+            setIsCameraActive(false);
+            handleBarcodeScannedRef.current?.(code, true);
+          },
+          () => {}
+        );
 
         if (cancelled) {
           try {
@@ -326,13 +288,6 @@ export function MobileStockAudit({ user, authToken }) {
           } catch (_) {}
           return;
         }
-
-        // Aktifkan continuous autofocus jika didukung kamera agar barcode cepat tajam
-        try {
-          await html5QrCode.applyVideoConstraints?.({
-            advanced: [{ focusMode: 'continuous' }],
-          });
-        } catch (_) {}
 
         // Cek apakah kamera mendukung lampu flash / torch
         try {
@@ -367,25 +322,6 @@ export function MobileStockAudit({ user, authToken }) {
     };
   }, [isCameraActive, activeTab, activeInspection?.id]);
 
-  // Sinkronkan auto-pause / auto-resume saat modal hitung / konfirmasi terbuka atau ditutup
-  useEffect(() => {
-    const shouldPause = Boolean(selectedProduct || unassignedProductPrompt || showFinishModal || searching);
-    isScanPausedRef.current = shouldPause;
-    setCameraPaused(shouldPause);
-
-    const scanner = scannerRef.current;
-    if (!scanner || !isCameraActive) return;
-
-    try {
-      const state = scanner.getState?.();
-      if (shouldPause && state === 2) {
-        scanner.pause(false);
-      } else if (!shouldPause && state === 3) {
-        scanner.resume();
-      }
-    } catch (_) {}
-  }, [selectedProduct, unassignedProductPrompt, showFinishModal, searching, isCameraActive]);
-
   const toggleTorch = async () => {
     const scanner = scannerRef.current;
     if (!scanner) return;
@@ -402,7 +338,7 @@ export function MobileStockAudit({ user, authToken }) {
     }
   };
 
-  const handleBarcodeScanned = async (barcode) => {
+  const handleBarcodeScanned = async (barcode, fromCamera = false) => {
     setSearching(true);
     try {
       const q = selectedBranchId ? `&branch_id=${selectedBranchId}` : '';
@@ -412,11 +348,13 @@ export function MobileStockAudit({ user, authToken }) {
       const json = await res.json();
       if (res.ok && json.data && json.data.length > 0) {
         const prod = json.data[0];
-        handleSelectProduct(prod);
+        handleSelectProduct(prod, fromCamera);
       } else {
+        reopenCameraAfterSaveRef.current = false;
         alert(`Barcode/SKU "${barcode}" tidak ditemukan di sistem (tidak ada di cabang maupun katalog global).`);
       }
     } catch (err) {
+      reopenCameraAfterSaveRef.current = false;
       console.error("Gagal barcode search", err);
     } finally {
       setSearching(false);
@@ -424,7 +362,8 @@ export function MobileStockAudit({ user, authToken }) {
   };
   handleBarcodeScannedRef.current = handleBarcodeScanned;
 
-  const handleSelectProduct = (product) => {
+  const handleSelectProduct = (product, fromCamera = false) => {
+    reopenCameraAfterSaveRef.current = fromCamera;
     if (!product.is_assigned_to_branch) {
       setUnassignedProductPrompt(product);
       return;
@@ -539,6 +478,10 @@ export function MobileStockAudit({ user, authToken }) {
       if (res.ok) {
         setSelectedProduct(null);
         loadInspectionDetail(activeInspection.id);
+        if (reopenCameraAfterSaveRef.current) {
+          reopenCameraAfterSaveRef.current = false;
+          setIsCameraActive(true);
+        }
       } else {
         alert(json.error || 'Gagal menyimpan hitungan.');
       }
@@ -888,20 +831,20 @@ export function MobileStockAudit({ user, authToken }) {
                   </button>
                 </div>
 
-                {/* Camera View Box (Continuous Auto-Pause / Auto-Resume) */}
+                {/* Camera View Box (Auto-Close saat scan, Auto-Reopen saat Simpan) */}
                 {isCameraActive && (
-                  <div style={{ border: `2px dashed ${cameraPaused ? '#f59e0b' : '#6366f1'}`, borderRadius: '14px', padding: '0.75rem', background: 'rgba(0,0,0,0.04)' }}>
+                  <div style={{ border: '2px dashed #6366f1', borderRadius: '14px', padding: '0.75rem', background: 'rgba(0,0,0,0.04)' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem', gap: '0.5rem', flexWrap: 'wrap' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                         <span style={{
                           width: 8,
                           height: 8,
                           borderRadius: '50%',
-                          background: cameraPaused ? '#f59e0b' : '#10b981',
+                          background: '#10b981',
                           display: 'inline-block'
                         }} />
-                        <span style={{ fontSize: '0.78rem', fontWeight: 700, color: cameraPaused ? '#d97706' : '#6366f1' }}>
-                          {cameraPaused ? 'Kamera dijeda (lanjut otomatis setelah simpan)' : 'Mode Scan Berkelanjutan — Arahkan ke Barcode'}
+                        <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#6366f1' }}>
+                          Arahkan Kamera ke Barcode
                         </span>
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -954,7 +897,7 @@ export function MobileStockAudit({ user, authToken }) {
                         {cameraError}
                       </div>
                     ) : (
-                      <div id="audit-camera-reader" style={{ width: '100%', borderRadius: '10px', overflow: 'hidden', opacity: cameraPaused ? 0.55 : 1, transition: 'opacity 0.2s' }}></div>
+                      <div id="audit-camera-reader" style={{ width: '100%', borderRadius: '10px', overflow: 'hidden' }}></div>
                     )}
                   </div>
                 )}
@@ -1510,7 +1453,7 @@ export function MobileStockAudit({ user, authToken }) {
                   {selectedProduct.name}
                 </h3>
               </div>
-              <X size={20} color="var(--text-muted)" style={{ cursor: 'pointer' }} onClick={() => setSelectedProduct(null)} />
+              <X size={20} color="var(--text-muted)" style={{ cursor: 'pointer' }} onClick={() => { reopenCameraAfterSaveRef.current = false; setSelectedProduct(null); }} />
             </div>
 
             {/* Revision Banner if Item already audited */}
@@ -1713,7 +1656,7 @@ export function MobileStockAudit({ user, authToken }) {
             <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end', marginTop: '0.5rem' }}>
               <button
                 type="button"
-                onClick={() => setSelectedProduct(null)}
+                onClick={() => { reopenCameraAfterSaveRef.current = false; setSelectedProduct(null); }}
                 style={{ padding: '10px 16px', borderRadius: '10px', border: '1px solid var(--border-light)', background: 'transparent', color: 'var(--text-muted)', fontWeight: 700, cursor: 'pointer' }}
               >
                 Batal
