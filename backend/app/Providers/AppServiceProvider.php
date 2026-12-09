@@ -68,47 +68,60 @@ class AppServiceProvider extends ServiceProvider
         });
 
         // Simpan & pulihkan nomor halaman (pagination) terakhir setiap tabel Filament di session
-        \Livewire\Livewire::listen('mount', function ($component) {
+        $justMountedTables = new \WeakMap();
+
+        \Livewire\Livewire::listen('mount', function ($component) use ($justMountedTables): void {
             if (
-                !($component instanceof \Filament\Tables\Contracts\HasTable) ||
-                !method_exists($component, 'getTablePaginationPageName') ||
-                !method_exists($component, 'setPage')
+                $component instanceof \Filament\Tables\Contracts\HasTable &&
+                method_exists($component, 'getTablePaginationPageName') &&
+                method_exists($component, 'setPage')
             ) {
-                return null;
+                $justMountedTables[$component] = true;
             }
+        });
 
-            return function () use ($component): void {
-                try {
-                    $pageName = $component->getTablePaginationPageName();
-                    $sessionKey = 'tables.' . md5($component::class) . '_page';
+        \Livewire\Livewire::listen('render', function ($component) use ($justMountedTables): void {
+            if (!isset($justMountedTables[$component])) {
+                return;
+            }
+            unset($justMountedTables[$component]);
 
-                    // Jika URL sudah membawa parameter ?page=..., gunakan & simpan nilai dari URL
-                    $requestedPage = request()->query($pageName);
-                    if ($requestedPage !== null && is_numeric($requestedPage)) {
-                        session()->put($sessionKey, max(1, (int) $requestedPage));
-                        return;
+            try {
+                $pageName = $component->getTablePaginationPageName();
+                $sessionKey = 'tables.' . md5($component::class) . '_page';
+
+                // Jika URL sudah membawa parameter ?page=..., gunakan & simpan nilai dari URL
+                $requestedPage = request()->query($pageName);
+                if ($requestedPage !== null && is_numeric($requestedPage)) {
+                    session()->put($sessionKey, max(1, (int) $requestedPage));
+                    return;
+                }
+
+                $savedPage = (int) session()->get($sessionKey, 1);
+                if ($savedPage > 1) {
+                    $component->setPage($savedPage, $pageName);
+                    if (method_exists($component, 'flushCachedTableRecords')) {
+                        $component->flushCachedTableRecords();
                     }
 
-                    $savedPage = (int) session()->get($sessionKey, 1);
-                    if ($savedPage > 1) {
-                        $component->setPage($savedPage, $pageName);
-
-                        // Cegah mendarat di halaman kosong jika jumlah data menyusut setelah edit/approve/hapus
-                        if (method_exists($component, 'getTableRecords')) {
-                            $records = $component->getTableRecords();
-                            if ($records instanceof \Illuminate\Pagination\LengthAwarePaginator) {
-                                $lastPage = max(1, (int) $records->lastPage());
-                                if ($savedPage > $lastPage) {
-                                    $component->setPage($lastPage, $pageName);
-                                    session()->put($sessionKey, $lastPage);
+                    // Cegah mendarat di halaman kosong jika jumlah data menyusut setelah edit/approve/hapus
+                    if (method_exists($component, 'getTableRecords')) {
+                        $records = $component->getTableRecords();
+                        if ($records instanceof \Illuminate\Pagination\LengthAwarePaginator) {
+                            $lastPage = max(1, (int) $records->lastPage());
+                            if ($savedPage > $lastPage) {
+                                $component->setPage($lastPage, $pageName);
+                                if (method_exists($component, 'flushCachedTableRecords')) {
+                                    $component->flushCachedTableRecords();
                                 }
+                                session()->put($sessionKey, $lastPage);
                             }
                         }
                     }
-                } catch (\Throwable) {
-                    // Abaikan jika komponen memiliki tabel kustom yang belum siap saat mount
                 }
-            };
+            } catch (\Throwable) {
+                // Abaikan jika komponen memiliki tabel kustom yang belum siap saat render pertama
+            }
         });
 
         \Livewire\Livewire::listen('dehydrate', function ($component): void {
