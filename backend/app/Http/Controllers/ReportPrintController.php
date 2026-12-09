@@ -978,13 +978,33 @@ class ReportPrintController extends Controller
                 \Illuminate\Support\Facades\DB::raw("'OFFLINE' as transaction_source"),
                 \Illuminate\Support\Facades\DB::raw("COALESCE((
                     SELECT SUM(
-                        COALESCE(
-                            (SELECT SUM(sbd.quantity * sb.cost_price) 
-                             FROM stock_batch_deductions sbd 
-                             JOIN stock_batches sb ON sbd.stock_batch_id = sb.id 
-                             WHERE sbd.transaction_item_id = ti.id),
-                            ti.quantity * COALESCE(NULLIF(st.cost_price_tax, 0), NULLIF(st.cost_price, 0), NULLIF(p.cost_price_tax, 0), p.cost_price, 0)
-                        )
+                        CASE WHEN ti.quantity >= 0 THEN
+                            COALESCE(
+                                (SELECT SUM(sbd.quantity * sb.cost_price)
+                                 FROM stock_batch_deductions sbd
+                                 JOIN stock_batches sb ON sbd.stock_batch_id = sb.id
+                                 WHERE sbd.transaction_item_id = ti.id), 0
+                            )
+                            + GREATEST(0, ti.quantity - COALESCE(
+                                (SELECT SUM(sbd.quantity)
+                                 FROM stock_batch_deductions sbd
+                                 WHERE sbd.transaction_item_id = ti.id), 0
+                            )) * COALESCE(NULLIF(st.cost_price_tax, 0), NULLIF(st.cost_price, 0), NULLIF(p.cost_price_tax, 0), p.cost_price, 0)
+                        ELSE
+                            -1 * (
+                                COALESCE(
+                                    (SELECT ABS(SUM(sbd.quantity * sb.cost_price))
+                                     FROM stock_batch_deductions sbd
+                                     JOIN stock_batches sb ON sbd.stock_batch_id = sb.id
+                                     WHERE sbd.transaction_item_id = ti.id), 0
+                                )
+                                + GREATEST(0, ABS(ti.quantity) - COALESCE(
+                                    (SELECT ABS(SUM(sbd.quantity))
+                                     FROM stock_batch_deductions sbd
+                                     WHERE sbd.transaction_item_id = ti.id), 0
+                                )) * COALESCE(NULLIF(st.cost_price_tax, 0), NULLIF(st.cost_price, 0), NULLIF(p.cost_price_tax, 0), p.cost_price, 0)
+                            )
+                        END
                     )
                     FROM transaction_items ti
                     JOIN products p ON ti.product_id = p.id
@@ -1007,12 +1027,16 @@ class ReportPrintController extends Controller
                         \Illuminate\Support\Facades\DB::raw("COALESCE((
                             SELECT SUM(
                                 COALESCE(
-                                    (SELECT SUM(sbd.quantity * sb.cost_price) 
-                                     FROM stock_batch_deductions sbd 
-                                     JOIN stock_batches sb ON sbd.stock_batch_id = sb.id 
-                                     WHERE sbd.ecommerce_order_item_id = ei.id),
-                                    ei.quantity * COALESCE(NULLIF(st.cost_price_tax, 0), NULLIF(st.cost_price, 0), NULLIF(p.cost_price_tax, 0), p.cost_price, 0)
+                                    (SELECT SUM(sbd.quantity * sb.cost_price)
+                                     FROM stock_batch_deductions sbd
+                                     JOIN stock_batches sb ON sbd.stock_batch_id = sb.id
+                                     WHERE sbd.ecommerce_order_item_id = ei.id), 0
                                 )
+                                + GREATEST(0, ei.quantity - COALESCE(
+                                    (SELECT SUM(sbd.quantity)
+                                     FROM stock_batch_deductions sbd
+                                     WHERE sbd.ecommerce_order_item_id = ei.id), 0
+                                )) * COALESCE(NULLIF(st.cost_price_tax, 0), NULLIF(st.cost_price, 0), NULLIF(p.cost_price_tax, 0), p.cost_price, 0)
                             )
                             FROM ecommerce_order_items ei
                             JOIN products p ON ei.product_id = p.id

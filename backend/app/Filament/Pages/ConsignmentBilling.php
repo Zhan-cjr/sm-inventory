@@ -182,8 +182,13 @@ class ConsignmentBilling extends Page implements HasForms
                 ->join('stock_batches as sb', 'sbd.stock_batch_id', '=', 'sb.id')
                 ->whereIn('sbd.transaction_item_id', $posItemIds)
                 ->groupBy('sbd.transaction_item_id')
-                ->select('sbd.transaction_item_id', \Illuminate\Support\Facades\DB::raw('SUM(sbd.quantity * sb.cost_price) as total_cogs'))
-                ->pluck('total_cogs', 'transaction_item_id')
+                ->select(
+                    'sbd.transaction_item_id',
+                    \Illuminate\Support\Facades\DB::raw('SUM(sbd.quantity * sb.cost_price) as total_cogs'),
+                    \Illuminate\Support\Facades\DB::raw('SUM(sbd.quantity) as deducted_qty')
+                )
+                ->get()
+                ->keyBy('transaction_item_id')
                 ->toArray();
         }
 
@@ -205,8 +210,13 @@ class ConsignmentBilling extends Page implements HasForms
                 ->join('stock_batches as sb', 'sbd.stock_batch_id', '=', 'sb.id')
                 ->whereIn('sbd.ecommerce_order_item_id', $ecomItemIds)
                 ->groupBy('sbd.ecommerce_order_item_id')
-                ->select('sbd.ecommerce_order_item_id', \Illuminate\Support\Facades\DB::raw('SUM(sbd.quantity * sb.cost_price) as total_cogs'))
-                ->pluck('total_cogs', 'ecommerce_order_item_id')
+                ->select(
+                    'sbd.ecommerce_order_item_id',
+                    \Illuminate\Support\Facades\DB::raw('SUM(sbd.quantity * sb.cost_price) as total_cogs'),
+                    \Illuminate\Support\Facades\DB::raw('SUM(sbd.quantity) as deducted_qty')
+                )
+                ->get()
+                ->keyBy('ecommerce_order_item_id')
                 ->toArray();
         }
 
@@ -246,23 +256,29 @@ class ConsignmentBilling extends Page implements HasForms
             }
 
             foreach ($unbilledPosItems as $item) {
-                $batchCogs = (float) ($posBatchCogsMap[$item->id] ?? 0);
+                $batchRow = $posBatchCogsMap[$item->id] ?? null;
+                $batchCogs = (float) ($batchRow->total_cogs ?? 0);
+                $deductedQty = abs((float) ($batchRow->deducted_qty ?? 0));
+                $uncoveredQty = max(0, abs((float) $item->quantity) - $deductedQty);
 
                 if ($item->quantity > 0) {
-                    $amountOwed += $batchCogs > 0 ? $batchCogs : ($item->quantity * $fallbackPrice);
+                    $amountOwed += $batchCogs + ($uncoveredQty * $fallbackPrice);
                 } else {
-                    $deduction = $batchCogs > 0 ? $batchCogs : (abs($item->quantity) * $fallbackPrice);
+                    $deduction = abs($batchCogs) + ($uncoveredQty * $fallbackPrice);
                     $amountOwed -= $deduction;
                 }
             }
 
             foreach ($unbilledEcomItems as $item) {
-                $batchCogs = (float) ($ecomBatchCogsMap[$item->id] ?? 0);
+                $batchRow = $ecomBatchCogsMap[$item->id] ?? null;
+                $batchCogs = (float) ($batchRow->total_cogs ?? 0);
+                $deductedQty = abs((float) ($batchRow->deducted_qty ?? 0));
+                $uncoveredQty = max(0, abs((float) $item->quantity) - $deductedQty);
 
                 if ($item->quantity > 0) {
-                    $amountOwed += $batchCogs > 0 ? $batchCogs : ($item->quantity * $fallbackPrice);
+                    $amountOwed += $batchCogs + ($uncoveredQty * $fallbackPrice);
                 } else {
-                    $deduction = $batchCogs > 0 ? $batchCogs : (abs($item->quantity) * $fallbackPrice);
+                    $deduction = abs($batchCogs) + ($uncoveredQty * $fallbackPrice);
                     $amountOwed -= $deduction;
                 }
             }

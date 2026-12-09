@@ -218,9 +218,11 @@ class LaporanHpp extends Page implements HasForms
                 $join->on('st.product_id', '=', 'p.id')
                      ->on('st.branch_id', '=', 't.branch_id');
             })
-            // Optimize COGS calculation by joining pre-aggregated deductions instead of correlated subqueries
+            // Optimize COGS calculation by joining pre-aggregated deductions (including deducted_qty for partial FIFO fallback)
             ->leftJoin(DB::raw('(
-                SELECT sbd.transaction_item_id, SUM(sbd.quantity * sb.cost_price) as actual_cogs
+                SELECT sbd.transaction_item_id,
+                       SUM(sbd.quantity * sb.cost_price) as actual_cogs,
+                       SUM(sbd.quantity) as deducted_qty
                 FROM stock_batch_deductions sbd
                 JOIN stock_batches sb ON sbd.stock_batch_id = sb.id
                 WHERE sbd.transaction_item_id IS NOT NULL
@@ -230,7 +232,9 @@ class LaporanHpp extends Page implements HasForms
                      ->on('t.item_id', '=', 'offline_cogs.transaction_item_id');
             })
             ->leftJoin(DB::raw('(
-                SELECT sbd.ecommerce_order_item_id, SUM(sbd.quantity * sb.cost_price) as actual_cogs
+                SELECT sbd.ecommerce_order_item_id,
+                       SUM(sbd.quantity * sb.cost_price) as actual_cogs,
+                       SUM(sbd.quantity) as deducted_qty
                 FROM stock_batch_deductions sbd
                 JOIN stock_batches sb ON sbd.stock_batch_id = sb.id
                 WHERE sbd.ecommerce_order_item_id IS NOT NULL
@@ -298,11 +302,15 @@ class LaporanHpp extends Page implements HasForms
         $result = $query->selectRaw("
                 SUM(CASE WHEN t.ti_quantity > 0 THEN t.ti_quantity * (t.ti_unit_price - t.ti_discount_per_item) ELSE 0 END) as sales_amount,
                 SUM(CASE WHEN t.ti_quantity > 0 THEN (
-                    COALESCE(offline_cogs.actual_cogs, online_cogs.actual_cogs, t.ti_quantity * COALESCE(NULLIF(st.cost_price_tax, 0), NULLIF(st.cost_price, 0), NULLIF(p.cost_price_tax, 0), p.cost_price, 0))
+                    COALESCE(offline_cogs.actual_cogs, online_cogs.actual_cogs, 0)
+                    + GREATEST(0, t.ti_quantity - COALESCE(offline_cogs.deducted_qty, online_cogs.deducted_qty, 0))
+                      * COALESCE(NULLIF(st.cost_price_tax, 0), NULLIF(st.cost_price, 0), NULLIF(p.cost_price_tax, 0), p.cost_price, 0)
                 ) ELSE 0 END) as cogs_amount,
                 SUM(CASE WHEN t.ti_quantity < 0 THEN ABS(t.ti_quantity) * (t.ti_unit_price - t.ti_discount_per_item) ELSE 0 END) as return_amount,
-                SUM(CASE WHEN t.ti_quantity < 0 THEN ABS(
-                    COALESCE(offline_cogs.actual_cogs, online_cogs.actual_cogs, t.ti_quantity * COALESCE(NULLIF(st.cost_price_tax, 0), NULLIF(st.cost_price, 0), NULLIF(p.cost_price_tax, 0), p.cost_price, 0))
+                SUM(CASE WHEN t.ti_quantity < 0 THEN (
+                    COALESCE(ABS(offline_cogs.actual_cogs), ABS(online_cogs.actual_cogs), 0)
+                    + GREATEST(0, ABS(t.ti_quantity) - COALESCE(ABS(offline_cogs.deducted_qty), ABS(online_cogs.deducted_qty), 0))
+                      * COALESCE(NULLIF(st.cost_price_tax, 0), NULLIF(st.cost_price, 0), NULLIF(p.cost_price_tax, 0), p.cost_price, 0)
                 ) ELSE 0 END) as return_cogs_amount
         ")->first();
 
@@ -330,12 +338,16 @@ class LaporanHpp extends Page implements HasForms
             SUM(CASE WHEN COALESCE(t.transaction_type, '') != 'RETURN' THEN t.ti_quantity ELSE 0 END) as sales_qty,
             SUM(CASE WHEN t.ti_quantity > 0 THEN t.ti_quantity * (t.ti_unit_price - t.ti_discount_per_item) ELSE 0 END) as sales_amount,
             SUM(CASE WHEN t.ti_quantity > 0 THEN (
-                COALESCE(offline_cogs.actual_cogs, online_cogs.actual_cogs, t.ti_quantity * COALESCE(NULLIF(st.cost_price_tax, 0), NULLIF(st.cost_price, 0), NULLIF(p.cost_price_tax, 0), p.cost_price, 0))
+                COALESCE(offline_cogs.actual_cogs, online_cogs.actual_cogs, 0)
+                + GREATEST(0, t.ti_quantity - COALESCE(offline_cogs.deducted_qty, online_cogs.deducted_qty, 0))
+                  * COALESCE(NULLIF(st.cost_price_tax, 0), NULLIF(st.cost_price, 0), NULLIF(p.cost_price_tax, 0), p.cost_price, 0)
             ) ELSE 0 END) as cogs_amount,
             SUM(CASE WHEN t.transaction_type = 'RETURN' THEN t.ti_quantity ELSE 0 END) as return_qty,
             SUM(CASE WHEN t.ti_quantity < 0 THEN ABS(t.ti_quantity) * (t.ti_unit_price - t.ti_discount_per_item) ELSE 0 END) as return_amount,
-            SUM(CASE WHEN t.ti_quantity < 0 THEN ABS(
-                COALESCE(offline_cogs.actual_cogs, online_cogs.actual_cogs, t.ti_quantity * COALESCE(NULLIF(st.cost_price_tax, 0), NULLIF(st.cost_price, 0), NULLIF(p.cost_price_tax, 0), p.cost_price, 0))
+            SUM(CASE WHEN t.ti_quantity < 0 THEN (
+                COALESCE(ABS(offline_cogs.actual_cogs), ABS(online_cogs.actual_cogs), 0)
+                + GREATEST(0, ABS(t.ti_quantity) - COALESCE(ABS(offline_cogs.deducted_qty), ABS(online_cogs.deducted_qty), 0))
+                  * COALESCE(NULLIF(st.cost_price_tax, 0), NULLIF(st.cost_price, 0), NULLIF(p.cost_price_tax, 0), p.cost_price, 0)
             ) ELSE 0 END) as return_cogs_amount
         ";
     }

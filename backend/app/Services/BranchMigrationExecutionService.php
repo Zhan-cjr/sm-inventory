@@ -7,6 +7,7 @@ use App\Models\BranchMigrationItem;
 use App\Models\InventoryLog;
 use App\Models\Product;
 use App\Models\Stock;
+use App\Models\StockBatch;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -159,6 +160,17 @@ class BranchMigrationExecutionService
             $stockWasCreated
         );
 
+        $batchCost = (float) ($product->is_taxable
+            ? ($costTax > 0 ? $costTax : ($cost > 0 ? $cost : ($stock->cost_price_tax ?: $stock->cost_price)))
+            : ($cost > 0 ? $cost : ($costTax > 0 ? $costTax : ($stock->cost_price ?: $stock->cost_price_tax))));
+        $this->recordMigrationInitialBatch(
+            $migration,
+            $product->id,
+            $qtyAfter,
+            $batchCost,
+            $stockWasCreated
+        );
+
         $addedBarcode = null;
         $cleanBarcode = trim((string) $item->raw_barcode);
         if ($cleanBarcode !== '' && $cleanBarcode !== (string) $product->barcode) {
@@ -287,6 +299,17 @@ class BranchMigrationExecutionService
             true
         );
 
+        $batchCost = $isTaxable
+            ? ($costTax > 0 ? $costTax : $cost)
+            : ($cost > 0 ? $cost : $costTax);
+        $this->recordMigrationInitialBatch(
+            $migration,
+            $product->id,
+            $qtyAfter,
+            $batchCost,
+            true
+        );
+
         $item->matched_product_id = $product->id;
 
         return [
@@ -331,6 +354,42 @@ class BranchMigrationExecutionService
         ]);
 
         return $log->id;
+    }
+
+    protected function recordMigrationInitialBatch(
+        BranchMigration $migration,
+        string $productId,
+        int $qtyAfter,
+        float $batchCost,
+        bool $stockWasCreated
+    ): void {
+        if ($qtyAfter <= 0) {
+            return;
+        }
+
+        $existingRemaining = $stockWasCreated
+            ? 0.0
+            : (float) StockBatch::where('branch_id', $migration->branch_id)
+                ->where('product_id', $productId)
+                ->where('remaining_quantity', '>', 0)
+                ->sum('remaining_quantity');
+
+        $batchQty = $qtyAfter - $existingRemaining;
+        if ($batchQty <= 0) {
+            return;
+        }
+
+        $docCode = 'MIG-' . strtoupper(substr(str_replace('-', '', (string) $migration->id), 0, 8));
+        StockBatch::create([
+            'product_id' => $productId,
+            'branch_id' => $migration->branch_id,
+            'reference_doc_type' => 'BRANCH_MIGRATION',
+            'reference_doc_id' => $docCode,
+            'initial_quantity' => $batchQty,
+            'remaining_quantity' => $batchQty,
+            'cost_price' => max(0, $batchCost),
+            'entry_date' => now(),
+        ]);
     }
 
     protected function clearBranchCaches(?string $branchId): void
