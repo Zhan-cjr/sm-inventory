@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Html5Qrcode } from 'html5-qrcode';
+import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
 import { 
   ClipboardCheck, 
   Search, 
@@ -240,43 +240,84 @@ export function MobileStockAudit({ user, authToken }) {
       setTorchOn(false);
 
       try {
-        const html5QrCode = new Html5Qrcode('audit-camera-reader');
+        const html5QrCode = new Html5Qrcode('audit-camera-reader', {
+          formatsToSupport: [
+            Html5QrcodeSupportedFormats.EAN_13,
+            Html5QrcodeSupportedFormats.EAN_8,
+            Html5QrcodeSupportedFormats.UPC_A,
+            Html5QrcodeSupportedFormats.UPC_E,
+            Html5QrcodeSupportedFormats.CODE_128,
+            Html5QrcodeSupportedFormats.CODE_39,
+            Html5QrcodeSupportedFormats.ITF,
+            Html5QrcodeSupportedFormats.QR_CODE,
+          ],
+          experimentalFeatures: {
+            useBarCodeDetectorIfSupported: true,
+          },
+          verbose: false,
+        });
         scannerRef.current = html5QrCode;
 
-        await html5QrCode.start(
-          { facingMode: 'environment' },
-          {
-            fps: 10,
-            qrbox: { width: 250, height: 150 },
-            aspectRatio: 1.333,
+        const baseScanConfig = {
+          fps: 20,
+          qrbox: (viewfinderWidth, viewfinderHeight) => {
+            const width = Math.max(220, Math.min(Math.floor(viewfinderWidth * 0.85), 360));
+            const height = Math.max(120, Math.min(Math.floor(viewfinderHeight * 0.52), 180));
+            return { width, height };
           },
-          (decodedText) => {
-            if (isScanPausedRef.current) return;
-            const code = (decodedText || '').trim();
-            if (!code) return;
+          disableFlip: false,
+        };
 
-            const now = Date.now();
-            if (lastScanRef.current.code === code && now - lastScanRef.current.time < 1500) {
-              return;
+        const onScanSuccess = (decodedText) => {
+          if (isScanPausedRef.current) return;
+          const code = (decodedText || '').trim();
+          if (!code) return;
+
+          const now = Date.now();
+          if (lastScanRef.current.code === code && now - lastScanRef.current.time < 1200) {
+            return;
+          }
+          lastScanRef.current = { code, time: now };
+
+          // Pause decode loop saja (video tetap hidup agar fokus kamera tidak reset)
+          isScanPausedRef.current = true;
+          setCameraPaused(true);
+          try {
+            if (navigator.vibrate) navigator.vibrate(60);
+          } catch (_) {}
+          try {
+            if (scannerRef.current?.getState?.() === 2) {
+              scannerRef.current.pause(false);
             }
-            lastScanRef.current = { code, time: now };
+          } catch (_) {}
 
-            // Pause segera agar tidak scan ganda saat modal input terbuka
-            isScanPausedRef.current = true;
-            setCameraPaused(true);
-            try {
-              if (navigator.vibrate) navigator.vibrate(80);
-            } catch (_) {}
-            try {
-              if (scannerRef.current?.getState?.() === 2) {
-                scannerRef.current.pause(true);
-              }
-            } catch (_) {}
+          handleBarcodeScannedRef.current?.(code);
+        };
 
-            handleBarcodeScannedRef.current?.(code);
-          },
-          () => {}
-        );
+        try {
+          await html5QrCode.start(
+            { facingMode: 'environment' },
+            {
+              ...baseScanConfig,
+              videoConstraints: {
+                facingMode: { ideal: 'environment' },
+                width: { ideal: 1280 },
+                height: { ideal: 720 },
+              },
+            },
+            onScanSuccess,
+            () => {}
+          );
+        } catch (hdErr) {
+          // Fallback jika perangkat menolak constraint resolusi HD
+          console.warn('Fallback ke konfigurasi kamera standar:', hdErr);
+          await html5QrCode.start(
+            { facingMode: 'environment' },
+            baseScanConfig,
+            onScanSuccess,
+            () => {}
+          );
+        }
 
         if (cancelled) {
           try {
@@ -285,6 +326,13 @@ export function MobileStockAudit({ user, authToken }) {
           } catch (_) {}
           return;
         }
+
+        // Aktifkan continuous autofocus jika didukung kamera agar barcode cepat tajam
+        try {
+          await html5QrCode.applyVideoConstraints?.({
+            advanced: [{ focusMode: 'continuous' }],
+          });
+        } catch (_) {}
 
         // Cek apakah kamera mendukung lampu flash / torch
         try {
@@ -331,7 +379,7 @@ export function MobileStockAudit({ user, authToken }) {
     try {
       const state = scanner.getState?.();
       if (shouldPause && state === 2) {
-        scanner.pause(true);
+        scanner.pause(false);
       } else if (!shouldPause && state === 3) {
         scanner.resume();
       }
