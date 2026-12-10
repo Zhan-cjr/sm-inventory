@@ -88,9 +88,11 @@ export const usePosCart = ({
       return;
     }
 
-    const resolvedCustomerNo = inquiryData?.target_no || customerNo;
+    const resolvedCustomerNo = customerNo;
     const resolvedUnitPrice = inquiryData ? Number(inquiryData.selling_price) : product.selling_price;
-    const resolvedName = inquiryData?.product_name ? `${product.name} - ${inquiryData.product_name}` : product.name;
+    const resolvedName = inquiryData?.product_name
+      ? `${product.name} - ${inquiryData.product_name}${inquiryData.target_no ? ` (${inquiryData.target_no})` : ''}`
+      : product.name;
 
     const existingItem = product.ppob_trx_type === 'inq_pay'
       ? null
