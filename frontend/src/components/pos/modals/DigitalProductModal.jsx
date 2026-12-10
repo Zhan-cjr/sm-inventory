@@ -36,6 +36,8 @@ export const DigitalProductModal = ({
 
     try {
       const token = localStorage.getItem('pos_token') || '';
+      const branchCode = localStorage.getItem('pos_device_branch_code') || 'SMI';
+      const preGeneratedRefId = `${branchCode}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
       const res = await fetch('/api/v1/ppob/inquiry', {
         method: 'POST',
         headers: {
@@ -46,6 +48,7 @@ export const DigitalProductModal = ({
         body: JSON.stringify({
           product_id: pendingDigitalProduct?.product?.id,
           customer_no: customerNoInput.trim(),
+          ref_id: preGeneratedRefId,
         }),
       });
 

@@ -752,6 +752,7 @@ class TransactionController extends Controller
         $validated = $request->validate([
             'product_id' => 'required|uuid|exists:products,id',
             'customer_no' => 'required|string|max:100',
+            'ref_id' => 'nullable|string|max:100',
         ]);
 
         $product = \App\Models\Product::find($validated['product_id']);
@@ -766,8 +767,10 @@ class TransactionController extends Controller
         $user = $this->getUser();
         $additionalInfo = $user ? [$user->organization_id ?? 'Toko', $user->name] : [];
 
-        // Numeric trxid (similar to AMA format e.g. 639323227558) so INQ and PAY share the exact same trxid
-        $refId = date('ymdHis') . str_pad((string) random_int(0, 9999), 4, '0', STR_PAD_LEFT);
+        // Reuse POS-generated receipt_number (e.g. CAB-XXXXXX) if provided so INQ, PAY, ppob_transactions.ref_id, and receipt_number are identical
+        $refId = !empty($validated['ref_id'])
+            ? trim($validated['ref_id'])
+            : ('SMI-' . strtoupper(substr(uniqid(), -6)));
 
         try {
             $ppobService = \App\Services\PpobServiceManager::make($product->ppob_provider);

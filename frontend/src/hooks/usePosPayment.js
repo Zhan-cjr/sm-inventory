@@ -245,7 +245,7 @@ export const usePosPayment = ({
         receivedAmount: currentReceived,
         changeAmount: currentChange,
         appliedPromos,
-        receipt_number: (branchCode || 'SMI') + '-' + Math.random().toString(36).substring(2, 8).toUpperCase(),
+        receipt_number: currentItems.find(i => i.ppobRefId)?.ppobRefId || ((branchCode || 'SMI') + '-' + Math.random().toString(36).substring(2, 8).toUpperCase()),
         transaction_type: isReturnMode ? 'RETURN' : 'SALES',
       };
 
