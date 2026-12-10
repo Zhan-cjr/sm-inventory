@@ -2,11 +2,12 @@
 
 namespace App\Services;
 
+use App\Contracts\PpobInqPayInterface;
 use App\Contracts\PpobProviderInterface;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
-class AmaService implements PpobProviderInterface
+class AmaService implements PpobProviderInterface, PpobInqPayInterface
 {
     protected $userId;
     protected $apiKey; // PIN
@@ -103,9 +104,67 @@ class AmaService implements PpobProviderInterface
 
     public function topup(string $skuCode, string $customerNo, string $refId, array $additionalInfo = [])
     {
-        // method depends on product. For standard topup: 'topUpRequest', 'INQ', or 'PAY'
-        $payload = $this->buildRequestPayload('topUpRequest', $skuCode, $customerNo, $refId, $additionalInfo);
-        
+        return $this->sendTransactionRequest('topUpRequest', $skuCode, $customerNo, $refId, $additionalInfo, true);
+    }
+
+    public function inquiry(string $skuCode, string $customerNo, string $refId, array $additionalInfo = [])
+    {
+        $result = $this->sendTransactionRequest('INQ', $skuCode, $customerNo, $refId, $additionalInfo, false);
+        $data = $result['data'] ?? [];
+
+        if (($data['status'] ?? '') !== 'Sukses') {
+            return $result;
+        }
+
+        $parsed = $this->parseInquiryMessage(
+            (string) ($data['message'] ?? ''),
+            $customerNo,
+            (string) ($data['sn'] ?? '')
+        );
+
+        if ($parsed === null) {
+            return [
+                'data' => [
+                    'status' => 'Gagal',
+                    'rc' => $data['rc'] ?? '99',
+                    'sn' => $data['sn'] ?? '',
+                    'message' => 'Format respon inquiry AMA tidak valid: ' . ($data['message'] ?? ''),
+                    'price' => 0,
+                ],
+            ];
+        }
+
+        return [
+            'data' => array_merge($data, [
+                'ref_id' => $refId,
+                'target_no' => $parsed['no_tlp'],
+                'product_name' => $parsed['product_name'],
+                'base_price' => $parsed['base_price'],
+                'admin_fee' => $parsed['admin_fee'],
+                'selling_price' => $parsed['selling_price'],
+                'cost_price' => $parsed['cost_price'],
+                'store_profit' => $parsed['store_profit'],
+                'price' => $parsed['cost_price'],
+                'raw_message' => $data['message'] ?? '',
+            ]),
+        ];
+    }
+
+    public function pay(string $skuCode, string $customerNo, string $refId, array $additionalInfo = [])
+    {
+        return $this->sendTransactionRequest('PAY', $skuCode, $customerNo, $refId, $additionalInfo, true);
+    }
+
+    private function sendTransactionRequest(
+        string $method,
+        string $skuCode,
+        string $customerNo,
+        string $refId,
+        array $additionalInfo = [],
+        bool $treatNetworkErrorAsPending = true
+    ): array {
+        $payload = $this->buildRequestPayload($method, $skuCode, $customerNo, $refId, $additionalInfo);
+
         $payloadJson = json_encode($payload);
         $sign = $this->generateSign($payloadJson);
 
@@ -114,15 +173,13 @@ class AmaService implements PpobProviderInterface
                 'Content-Type' => 'application/json',
                 'X-API-KEY' => $sign
             ])->withBody($payloadJson, 'application/json')->post($this->getTransactionUrl());
-            
+
             $res = $response->json();
             return $this->mapResponseToStandard($res);
         } catch (\Exception $e) {
             $errMsg = $e->getMessage();
-            Log::error("AMA Topup Error for refId {$refId}: " . $errMsg);
+            Log::error("AMA {$method} Error for refId {$refId}: " . $errMsg);
 
-            // Treat ambiguous post-send network/reset errors as Pending (rc 68)
-            // because AMA may have already received and processed the topup.
             $lowerErr = strtolower($errMsg);
             $isAmbiguousNetworkError = str_contains($lowerErr, 'timed out')
                 || str_contains($lowerErr, 'timeout')
@@ -133,7 +190,7 @@ class AmaService implements PpobProviderInterface
                 || str_contains($lowerErr, 'connection reset by peer')
                 || str_contains($lowerErr, 'empty reply from server');
 
-            if ($isAmbiguousNetworkError) {
+            if ($treatNetworkErrorAsPending && $isAmbiguousNetworkError) {
                 return [
                     'data' => [
                         'status' => 'Pending',
@@ -146,6 +203,51 @@ class AmaService implements PpobProviderInterface
             }
             return ['data' => ['status' => 'Gagal', 'message' => 'Exception: ' . $errMsg]];
         }
+    }
+
+    /**
+     * Parse AMA inquiry message (5-segment: SN|NoTlp|Product|Harga|AdminFee, or 4-segment fallback).
+     */
+    private function parseInquiryMessage(string $message, string $fallbackNo, string $sn = ''): ?array
+    {
+        $parts = array_map('trim', explode('|', $message));
+        $count = count($parts);
+
+        if ($count >= 5) {
+            $noTlp = $parts[1] !== '' ? $parts[1] : $fallbackNo;
+            $productName = $parts[2];
+            $basePrice = (float) preg_replace('/[^\d.]/', '', $parts[3]);
+            $adminFee = (float) preg_replace('/[^\d.]/', '', $parts[4]);
+        } elseif ($count === 4) {
+            $noTlp = $parts[0] !== '' ? $parts[0] : $fallbackNo;
+            $productName = $parts[1];
+            $basePrice = (float) preg_replace('/[^\d.]/', '', $parts[2]);
+            $adminFee = (float) preg_replace('/[^\d.]/', '', $parts[3]);
+        } else {
+            return null;
+        }
+
+        if ($basePrice <= 0) {
+            return null;
+        }
+
+        // Harga jual ke konsumen = base_price + admin_fee (10000 + 2000 = 12000)
+        // Modal ke AMA = base_price + 25% admin_fee (10000 + 500 = 10500), 75% admin_fee untuk toko (1500)
+        $sellingPrice = $basePrice + $adminFee;
+        $amaAdminShare = round($adminFee * 0.25, 2);
+        $storeProfit = round($adminFee - $amaAdminShare, 2);
+        $costPrice = $basePrice + $amaAdminShare;
+
+        return [
+            'sn' => $sn !== '' ? $sn : ($count >= 5 ? $parts[0] : ''),
+            'no_tlp' => $noTlp,
+            'product_name' => $productName,
+            'base_price' => $basePrice,
+            'admin_fee' => $adminFee,
+            'selling_price' => $sellingPrice,
+            'cost_price' => $costPrice,
+            'store_profit' => $storeProfit,
+        ];
     }
 
     public function checkStatus(string $skuCode, string $customerNo, string $refId)

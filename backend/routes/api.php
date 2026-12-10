@@ -100,6 +100,7 @@ Route::prefix('v1')->group(function () {
         Route::get('/transactions/latest', [\App\Http\Controllers\Api\V1\TransactionController::class, 'getLatestTransaction']);
         Route::get('/transactions/receipt/{receipt}', [\App\Http\Controllers\Api\V1\TransactionController::class, 'getTransactionByReceipt']);
         Route::get('/transactions/ppob/today', [\App\Http\Controllers\Api\V1\TransactionController::class, 'getTodayPpobTransactions']);
+        Route::post('/ppob/inquiry', [\App\Http\Controllers\Api\V1\TransactionController::class, 'inquiryPpob']);
         Route::post('/transactions/ppob/{ppobTransactionId}/check-status', [\App\Http\Controllers\Api\V1\TransactionController::class, 'checkPpobStatus']);
         Route::post('/transactions/ppob/{ppobTransactionId}/refund', [\App\Http\Controllers\Api\V1\TransactionController::class, 'refundPpobTransaction']);
 

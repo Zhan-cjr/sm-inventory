@@ -216,7 +216,18 @@ class ProductForm
                                 'ama' => 'AMA',
                             ])
                             ->default('digiflazz')
+                            ->live()
                             ->visible(fn ($get) => $get('product_type') === 'digital')
+                            ->disabled($isBranchUser),
+                        Select::make('ppob_trx_type')
+                            ->label('Metode Transaksi PPOB')
+                            ->options([
+                                'topup' => 'Topup Langsung (topUpRequest)',
+                                'inq_pay' => 'Inquiry & Payment (INQ -> PAY, misal Omni Telkomsel)',
+                            ])
+                            ->default('topup')
+                            ->visible(fn ($get) => $get('product_type') === 'digital' && $get('ppob_provider') === 'ama')
+                            ->helperText('Pilih Inquiry & Payment untuk produk harga dinamis seperti Omni Channel Telkomsel (SKU 97679).')
                             ->disabled($isBranchUser),
                         TextInput::make('ppob_sku')
                             ->label('Kode SKU Provider (PPOB SKU)')

@@ -59,6 +59,9 @@ class TransactionController extends Controller
                     'discount_per_item' => $item['discount_per_item'] ?? $item['discountPerItem'] ?? 0,
                     'customer_no' => $item['customer_no'] ?? $item['customerNo'] ?? null,
                     'customer_wa_phone' => $item['customer_wa_phone'] ?? $item['customerWaPhone'] ?? null,
+                    'ppob_ref_id' => $item['ppob_ref_id'] ?? $item['ppobRefId'] ?? null,
+                    'ppob_cost_price' => $item['ppob_cost_price'] ?? $item['ppobCostPrice'] ?? null,
+                    'ppob_customer_name' => $item['ppob_customer_name'] ?? $item['ppobCustomerName'] ?? null,
                     'promotionId' => $item['promotionId'] ?? $item['promotion_id'] ?? null,
                     'originalTransactionId' => $item['originalTransactionId'] ?? $item['original_transaction_id'] ?? null,
                 ];
@@ -90,6 +93,9 @@ class TransactionController extends Controller
             'items.*.unit_price' => 'required|numeric',
             'items.*.discount_per_item' => 'nullable|numeric',
             'items.*.customer_no' => 'nullable|string',
+            'items.*.ppob_ref_id' => 'nullable|string',
+            'items.*.ppob_cost_price' => 'nullable|numeric',
+            'items.*.ppob_customer_name' => 'nullable|string',
             'items.*.promotionId' => 'nullable|uuid',
         ]);
 
@@ -275,18 +281,39 @@ class TransactionController extends Controller
                                 throw new \Exception("Nomor {$customerNo} sedang dalam proses pengisian {$product->name} (No Ref: {$pendingRef}). Mohon tunggu status selesai dan silahkan cek di pos kasir anda di menu PPOB(F12)");
                             }
 
-                            $refId = $transaction->receipt_number;
-                            $existingPpobCount = \App\Models\PpobTransaction::where('transaction_id', $transaction->id)->count();
-                            if ($existingPpobCount > 0) {
-                                $refId .= '-' . ($existingPpobCount + 1);
-                            }
-                            
                             $user = auth()->user();
                             $additionalInfo = $user ? [$user->organization_id ?? 'Toko', $user->name] : [];
-                            
+                            $isInqPay = ($product->ppob_trx_type ?? 'topup') === 'inq_pay';
+
+                            if ($isInqPay) {
+                                $ppobRefId = $item['ppob_ref_id'] ?? null;
+                                if (empty($ppobRefId)) {
+                                    throw new \App\Exceptions\PpobFailedException(
+                                        "Produk {$product->name} memerlukan proses Inquiry (Cek Paket) terlebih dahulu sebelum pembayaran.",
+                                        [
+                                            'product_id' => $product->id,
+                                            'product_name' => $product->name,
+                                            'customer_no' => $customerNo,
+                                            'provider_message' => 'Referensi Inquiry (ppob_ref_id) tidak ditemukan.',
+                                        ]
+                                    );
+                                }
+                                $refId = $ppobRefId;
+                            } else {
+                                $refId = $transaction->receipt_number;
+                                $existingPpobCount = \App\Models\PpobTransaction::where('transaction_id', $transaction->id)->count();
+                                if ($existingPpobCount > 0) {
+                                    $refId .= '-' . ($existingPpobCount + 1);
+                                }
+                            }
+
                             try {
                                 $ppobService = \App\Services\PpobServiceManager::make($product->ppob_provider);
-                                $res = $ppobService->topup($product->ppob_sku, $customerNo, $refId, $additionalInfo);
+                                if ($isInqPay && $ppobService instanceof \App\Contracts\PpobInqPayInterface) {
+                                    $res = $ppobService->pay($product->ppob_sku, $customerNo, $refId, $additionalInfo);
+                                } else {
+                                    $res = $ppobService->topup($product->ppob_sku, $customerNo, $refId, $additionalInfo);
+                                }
                             } catch (\Exception $e) {
                                 \Illuminate\Support\Facades\Log::error('PPOB Service Error: ' . $e->getMessage());
                                 $res = ['data' => ['status' => 'Gagal', 'message' => $e->getMessage()]];
@@ -298,6 +325,9 @@ class TransactionController extends Controller
                             }
                             
                             $customerName = isset($res['data']) ? $this->extractCustomerName($res['data']) : null;
+                            if (empty($customerName) && !empty($item['ppob_customer_name'])) {
+                                $customerName = $item['ppob_customer_name'];
+                            }
                             
                             // Pre-Flight Check: Jika provider langsung merespon Gagal (Nomor Salah / Gangguan / Saldo Kurang),
                             // batalkan seluruh transaksi agar kasir tidak perlu mem-void dan laci kasir tidak selisih!
@@ -315,6 +345,9 @@ class TransactionController extends Controller
                             }
 
                             $customerWaPhone = $item['customer_wa_phone'] ?? null;
+                            $resolvedCostPrice = ($isInqPay && isset($item['ppob_cost_price']) && (float) $item['ppob_cost_price'] > 0)
+                                ? (float) $item['ppob_cost_price']
+                                : (($res['data']['price'] ?? 0) > 0 ? $res['data']['price'] : ($product->cost_price ?? 0));
 
                             \App\Models\PpobTransaction::create([
                                 'transaction_id' => $transaction->id,
@@ -324,7 +357,7 @@ class TransactionController extends Controller
                                 'customer_name' => $customerName,
                                 'customer_wa_phone' => $customerWaPhone,
                                 'buyer_sku_code' => $product->ppob_sku,
-                                'price' => ($res['data']['price'] ?? 0) > 0 ? $res['data']['price'] : ($product->cost_price ?? 0),
+                                'price' => $resolvedCostPrice,
                                 'status' => $status,
                                 'rc' => $res['data']['rc'] ?? null,
                                 'sn' => $res['data']['sn'] ?? null,
@@ -708,5 +741,75 @@ class TransactionController extends Controller
                 'return_transaction_recorded' => true,
             ]);
         });
+    }
+
+    /**
+     * Perform PPOB Inquiry (INQ) for dynamic-price products like Omni Channel Telkomsel.
+     * Generates a ref_id that MUST be reused on checkout PAY.
+     */
+    public function inquiryPpob(Request $request)
+    {
+        $validated = $request->validate([
+            'product_id' => 'required|uuid|exists:products,id',
+            'customer_no' => 'required|string|max:100',
+        ]);
+
+        $product = \App\Models\Product::find($validated['product_id']);
+        if (!$product || $product->product_type !== 'digital' || empty($product->ppob_sku)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Produk bukan merupakan produk digital/PPOB yang valid.',
+            ], 422);
+        }
+
+        $customerNo = trim($validated['customer_no']);
+        $user = $this->getUser();
+        $additionalInfo = $user ? [$user->organization_id ?? 'Toko', $user->name] : [];
+
+        // Numeric trxid (similar to AMA format e.g. 639323227558) so INQ and PAY share the exact same trxid
+        $refId = date('ymdHis') . str_pad((string) random_int(0, 9999), 4, '0', STR_PAD_LEFT);
+
+        try {
+            $ppobService = \App\Services\PpobServiceManager::make($product->ppob_provider);
+            if (!($ppobService instanceof \App\Contracts\PpobInqPayInterface)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => "Provider {$product->ppob_provider} tidak mendukung metode Inquiry (INQ).",
+                ], 422);
+            }
+
+            $res = $ppobService->inquiry($product->ppob_sku, $customerNo, $refId, $additionalInfo);
+        } catch (\Exception $e) {
+            \Illuminate\Support\Facades\Log::error('PPOB Inquiry Error: ' . $e->getMessage());
+            return response()->json([
+                'success' => false,
+                'message' => 'Gagal melakukan inquiry ke provider: ' . $e->getMessage(),
+            ], 500);
+        }
+
+        $data = $res['data'] ?? [];
+        if (strtolower((string) ($data['status'] ?? '')) !== 'sukses') {
+            return response()->json([
+                'success' => false,
+                'message' => $data['message'] ?? 'Inquiry gagal diproses oleh provider.',
+                'rc' => $data['rc'] ?? null,
+            ], 422);
+        }
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'ref_id' => $data['ref_id'] ?? $refId,
+                'target_no' => $data['target_no'] ?? $customerNo,
+                'product_name' => $data['product_name'] ?? $product->name,
+                'base_price' => (float) ($data['base_price'] ?? 0),
+                'admin_fee' => (float) ($data['admin_fee'] ?? 0),
+                'selling_price' => (float) ($data['selling_price'] ?? 0),
+                'cost_price' => (float) ($data['cost_price'] ?? 0),
+                'store_profit' => (float) ($data['store_profit'] ?? 0),
+                'sn' => $data['sn'] ?? '',
+                'raw_message' => $data['raw_message'] ?? ($data['message'] ?? ''),
+            ],
+        ]);
     }
 }

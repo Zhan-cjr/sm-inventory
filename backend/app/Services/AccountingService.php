@@ -183,6 +183,15 @@ class AccountingService
                                      ($stock && $stock->cost_price > 0 ? $stock->cost_price :
                                      ($item->product->cost_price_tax > 0 ? $item->product->cost_price_tax : 
                                       $item->product->cost_price));
+
+                    if (($item->product->ppob_trx_type ?? 'topup') === 'inq_pay' && !empty($item->product->ppob_sku)) {
+                        $ppobTx = $transaction->ppobTransactions
+                            ->firstWhere('buyer_sku_code', $item->product->ppob_sku);
+                        if ($ppobTx && (float) $ppobTx->price > 0) {
+                            $fallbackPrice = (float) $ppobTx->price;
+                        }
+                    }
+
                     $itemCogs = (float)$fallbackPrice * (float)$item->quantity;
                 }
                 

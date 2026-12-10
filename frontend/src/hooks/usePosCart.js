@@ -80,15 +80,21 @@ export const usePosCart = ({
   const [isRecallModalOpen, setIsRecallModalOpen] = useState(false);
 
   // Add Item
-  const addItemToTransaction = (product, explicitQty = null, customerNo = null) => {
-    if (product.product_type === 'digital' && !customerNo) {
+  const addItemToTransaction = (product, explicitQty = null, customerNo = null, inquiryData = null) => {
+    if (product.product_type === 'digital' && (!customerNo || (product.ppob_trx_type === 'inq_pay' && !inquiryData))) {
       setPendingDigitalProduct({ product, explicitQty });
-      setCustomerNoInput('');
+      setCustomerNoInput(customerNo || '');
       setIsDigitalInputModalOpen(true);
       return;
     }
 
-    const existingItem = items.find(i => i.productId === product.id && i.customerNo === customerNo);
+    const resolvedCustomerNo = inquiryData?.target_no || customerNo;
+    const resolvedUnitPrice = inquiryData ? Number(inquiryData.selling_price) : product.selling_price;
+    const resolvedName = inquiryData?.product_name ? `${product.name} - ${inquiryData.product_name}` : product.name;
+
+    const existingItem = product.ppob_trx_type === 'inq_pay'
+      ? null
+      : items.find(i => i.productId === product.id && i.customerNo === resolvedCustomerNo);
     let manualDiscount = 0;
     const qtyToAdd = explicitQty !== null ? parseFloat(explicitQty) : (parseFloat(nextItemQty) || 1);
 
@@ -122,21 +128,24 @@ export const usePosCart = ({
 
     if (existingItem) {
       const updatedItem = { ...existingItem, quantity: existingItem.quantity + qtyToAdd, manualDiscount: manualDiscount || existingItem.manualDiscount };
-      const otherItems = items.filter(i => !(i.productId === product.id && i.customerNo === customerNo));
+      const otherItems = items.filter(i => !(i.productId === product.id && i.customerNo === resolvedCustomerNo));
       setItems([updatedItem, ...otherItems]);
     } else {
       setItems([{
         productId: product.id,
         categoryId: product.category_id,
         sku: product.sku,
-        name: product.name,
+        name: resolvedName,
         quantity: qtyToAdd,
-        unitPrice: product.selling_price,
+        unitPrice: resolvedUnitPrice,
         manualDiscount: manualDiscount,
         discountPerItem: 0,
         isService: product.is_service || false,
         productType: product.product_type || 'physical',
-        customerNo: customerNo
+        customerNo: resolvedCustomerNo,
+        ppobRefId: inquiryData?.ref_id || null,
+        ppobCostPrice: inquiryData?.cost_price || null,
+        ppobCustomerName: inquiryData?.product_name || null,
       }, ...items]);
     }
 
@@ -307,14 +316,19 @@ export const usePosCart = ({
     setTimeout(() => setLastScannedProductId(null), 3000);
   };
 
-  const handleDigitalProductSubmit = (e) => {
+  const handleDigitalProductSubmit = (e, inquiryData = null) => {
     e.preventDefault();
     if (!customerNoInput.trim()) {
       setAlertMsg({ text: 'Nomor Tujuan harus diisi!', type: 'error' });
       return;
     }
     if (pendingDigitalProduct) {
-      addItemToTransaction(pendingDigitalProduct.product, pendingDigitalProduct.explicitQty, customerNoInput);
+      addItemToTransaction(
+        pendingDigitalProduct.product,
+        pendingDigitalProduct.explicitQty,
+        customerNoInput.trim(),
+        inquiryData
+      );
       setPendingDigitalProduct(null);
       setIsDigitalInputModalOpen(false);
       setCustomerNoInput('');
