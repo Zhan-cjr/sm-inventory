@@ -653,6 +653,11 @@
                     <p style="font-size: 0.8125rem; color: #64748b;">
                         {{ $isUnassigned ? 'Pilih sub-divisi di bawah ini untuk menempatkan barang-barang yang dipilih.' : 'Pilih supplier dan sub-divisi tujuan. Produk yang dipilih akan otomatis diperbarui kepemilikan supplier dan sub-divisinya.' }}
                     </p>
+                    @if(auth()->user()?->branch_id)
+                        <div style="padding: 0.5rem 0.75rem; border-radius: 0.5rem; background: #eff6ff; border: 1px solid #bfdbfe; color: #1e40af; font-size: 0.75rem; font-weight: 600;">
+                            ℹ️ Lingkup Cabang: Perubahan ini hanya berlaku untuk cabang <strong>{{ auth()->user()->branch?->name ?? 'Anda' }}</strong> dan tidak memengaruhi cabang lain.
+                        </div>
+                    @endif
 
                     <div>
                         <label style="display: block; font-size: 0.75rem; font-weight: 700; color: #334155; margin-bottom: 0.35rem;" class="dark:text-slate-300">

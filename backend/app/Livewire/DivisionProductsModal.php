@@ -42,24 +42,67 @@ class DivisionProductsModal extends Component
         }
     }
 
-    public function updatedSelectAll($val)
+    protected function buildProductsQuery()
     {
-        if ($val) {
-            if ($this->isUnassigned) {
+        $userBranchId = auth()->user()?->branch_id;
+
+        if ($this->isUnassigned) {
+            if ($userBranchId) {
+                $query = Product::where(function ($q) use ($userBranchId) {
+                    $q->whereHas('stocks', function ($sq) use ($userBranchId) {
+                        $sq->where('branch_id', $userBranchId)
+                           ->where('supplier_id', $this->supplierId)
+                           ->whereNull('supplier_division_id');
+                    })->orWhere(function ($sq) use ($userBranchId) {
+                        $sq->where('supplier_id', $this->supplierId)
+                           ->whereNull('supplier_division_id')
+                           ->whereDoesntHave('stocks', function ($sub) use ($userBranchId) {
+                               $sub->where('branch_id', $userBranchId)
+                                   ->whereNotNull('supplier_id');
+                           });
+                    });
+                });
+            } else {
                 $query = Product::where('supplier_id', $this->supplierId)->whereNull('supplier_division_id');
+            }
+        } else {
+            if ($userBranchId) {
+                $query = Product::where(function ($q) use ($userBranchId) {
+                    $q->whereHas('stocks', function ($sq) use ($userBranchId) {
+                        $sq->where('branch_id', $userBranchId)
+                           ->where('supplier_division_id', $this->divisionId);
+                    })->orWhere(function ($sq) use ($userBranchId) {
+                        $sq->where('supplier_division_id', $this->divisionId)
+                           ->whereDoesntHave('stocks', function ($sub) use ($userBranchId) {
+                               $sub->where('branch_id', $userBranchId)
+                                   ->whereNotNull('supplier_id');
+                           });
+                    });
+                });
             } else {
                 $query = Product::where('supplier_division_id', $this->divisionId);
             }
+        }
 
-            if (!empty($this->search)) {
-                $s = '%' . trim($this->search) . '%';
-                $query->where(function ($q) use ($s) {
-                    $q->where('name', 'like', $s)
-                      ->orWhere('barcode', 'like', $s)
-                      ->orWhere('sku', 'like', $s);
-                });
-            }
-            $this->selectedProducts = $query->pluck('id')->map(fn($id) => (string) $id)->toArray();
+        if (!empty($this->search)) {
+            $s = '%' . trim($this->search) . '%';
+            $query->where(function ($q) use ($s) {
+                $q->where('name', 'like', $s)
+                  ->orWhere('barcode', 'like', $s)
+                  ->orWhere('sku', 'like', $s);
+            });
+        }
+
+        return $query;
+    }
+
+    public function updatedSelectAll($val)
+    {
+        if ($val) {
+            $this->selectedProducts = $this->buildProductsQuery()
+                ->pluck('id')
+                ->map(fn($id) => (string) $id)
+                ->toArray();
         } else {
             $this->selectedProducts = [];
         }
@@ -87,18 +130,39 @@ class DivisionProductsModal extends Component
         DB::beginTransaction();
         try {
             $targetDivId = $this->isUnassigned ? null : $this->divisionId;
+            $userBranchId = auth()->user()?->branch_id;
 
-            Product::whereIn('id', $this->addSelectedProducts)
-                ->update([
-                    'supplier_id' => $this->supplierId,
-                    'supplier_division_id' => $targetDivId,
-                ]);
+            if ($userBranchId) {
+                // User cabang: hanya ubah override supplier pada tabel stocks cabang sendiri
+                $products = Product::whereIn('id', $this->addSelectedProducts)->get();
+                foreach ($products as $product) {
+                    $stock = Stock::firstOrNew([
+                        'product_id' => $product->id,
+                        'branch_id' => $userBranchId,
+                    ]);
+                    $stock->supplier_id = $this->supplierId;
+                    $stock->supplier_division_id = $targetDivId;
+                    $stock->syncDefaultPricesFromProduct($product);
+                    $stock->save();
+                }
+            } else {
+                // Superadmin / Pusat: ubah master produk, dan sinkronkan hanya stok yang belum di-override ke supplier lain
+                Product::whereIn('id', $this->addSelectedProducts)
+                    ->update([
+                        'supplier_id' => $this->supplierId,
+                        'supplier_division_id' => $targetDivId,
+                    ]);
 
-            Stock::whereIn('product_id', $this->addSelectedProducts)
-                ->update([
-                    'supplier_id' => $this->supplierId,
-                    'supplier_division_id' => $targetDivId,
-                ]);
+                Stock::whereIn('product_id', $this->addSelectedProducts)
+                    ->where(function ($q) {
+                        $q->whereNull('supplier_id')
+                          ->orWhere('supplier_id', $this->supplierId);
+                    })
+                    ->update([
+                        'supplier_id' => $this->supplierId,
+                        'supplier_division_id' => $targetDivId,
+                    ]);
+            }
 
             DB::commit();
 
@@ -156,17 +220,38 @@ class DivisionProductsModal extends Component
 
         DB::beginTransaction();
         try {
-            $updates = [
-                'supplier_id' => $this->targetSupplierId,
-                'supplier_division_id' => !empty($this->targetDivisionId) ? $this->targetDivisionId : null,
-            ];
+            $targetDivId = !empty($this->targetDivisionId) ? $this->targetDivisionId : null;
+            $userBranchId = auth()->user()?->branch_id;
 
-            Product::whereIn('id', $this->selectedProducts)->update($updates);
+            if ($userBranchId) {
+                // User cabang: hanya ubah override supplier pada tabel stocks cabang sendiri
+                $products = Product::whereIn('id', $this->selectedProducts)->get();
+                foreach ($products as $product) {
+                    $stock = Stock::firstOrNew([
+                        'product_id' => $product->id,
+                        'branch_id' => $userBranchId,
+                    ]);
+                    $stock->supplier_id = $this->targetSupplierId;
+                    $stock->supplier_division_id = $targetDivId;
+                    $stock->syncDefaultPricesFromProduct($product);
+                    $stock->save();
+                }
+            } else {
+                // Superadmin / Pusat: ubah master produk, dan hanya update stok yang mengikuti supplier lama (jangan timpa override cabang lain)
+                $updates = [
+                    'supplier_id' => $this->targetSupplierId,
+                    'supplier_division_id' => $targetDivId,
+                ];
 
-            Stock::whereIn('product_id', $this->selectedProducts)->update([
-                'supplier_id' => $this->targetSupplierId,
-                'supplier_division_id' => !empty($this->targetDivisionId) ? $this->targetDivisionId : null,
-            ]);
+                Product::whereIn('id', $this->selectedProducts)->update($updates);
+
+                Stock::whereIn('product_id', $this->selectedProducts)
+                    ->where('supplier_id', $this->supplierId)
+                    ->update([
+                        'supplier_id' => $this->targetSupplierId,
+                        'supplier_division_id' => $targetDivId,
+                    ]);
+            }
 
             DB::commit();
 
@@ -185,8 +270,29 @@ class DivisionProductsModal extends Component
     {
         DB::beginTransaction();
         try {
-            Product::where('id', $productId)->update(['supplier_division_id' => null]);
-            Stock::where('product_id', $productId)->update(['supplier_division_id' => null]);
+            $userBranchId = auth()->user()?->branch_id;
+
+            if ($userBranchId) {
+                $stock = Stock::firstOrNew([
+                    'product_id' => $productId,
+                    'branch_id' => $userBranchId,
+                ]);
+                if (!$stock->exists) {
+                    $product = Product::findOrFail($productId);
+                    $stock->supplier_id = $this->supplierId;
+                    $stock->syncDefaultPricesFromProduct($product);
+                }
+                $stock->supplier_division_id = null;
+                $stock->save();
+            } else {
+                Product::where('id', $productId)->update(['supplier_division_id' => null]);
+                Stock::where('product_id', $productId)
+                    ->where(function ($q) {
+                        $q->whereNull('supplier_id')
+                          ->orWhere('supplier_id', $this->supplierId);
+                    })
+                    ->update(['supplier_division_id' => null]);
+            }
 
             DB::commit();
             session()->flash('success', 'Barang berhasil dilepaskan dari sub-divisi ini.');
@@ -201,28 +307,15 @@ class DivisionProductsModal extends Component
         if ($this->isUnassigned) {
             $supplier = Supplier::findOrFail($this->supplierId);
             $division = null;
-
-            $query = Product::where('supplier_id', $this->supplierId)
-                ->whereNull('supplier_division_id')
-                ->with(['category', 'stocks']);
         } else {
             $division = SupplierDivision::with(['supplier', 'branch', 'creator'])->findOrFail($this->divisionId);
             $supplier = $division->supplier;
-
-            $query = Product::where('supplier_division_id', $this->divisionId)
-                ->with(['category', 'stocks']);
         }
 
-        if (!empty($this->search)) {
-            $s = '%' . trim($this->search) . '%';
-            $query->where(function ($q) use ($s) {
-                $q->where('name', 'like', $s)
-                  ->orWhere('barcode', 'like', $s)
-                  ->orWhere('sku', 'like', $s);
-            });
-        }
-
-        $products = $query->orderBy('name')->get();
+        $products = $this->buildProductsQuery()
+            ->with(['category', 'stocks'])
+            ->orderBy('name')
+            ->get();
 
         // Candidates for Add Modal
         $addCandidates = collect();
