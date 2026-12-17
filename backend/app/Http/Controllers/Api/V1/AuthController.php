@@ -76,6 +76,7 @@ class AuthController extends Controller
                 'pos_authorizations' => $user->pos_authorizations,
                 'custom_authorizations' => $user->custom_authorizations,
                 'can_access_pos' => $user->can('access_pos') || $user->can('AccessPos'),
+                'can_access_warehouse_check' => $user->can('ViewAny:WarehouseCheck') || $user->can('Create:WarehouseCheck'),
             ],
             'token' => $token
         ]);
@@ -138,6 +139,7 @@ class AuthController extends Controller
                 'pos_authorizations' => $user->pos_authorizations,
                 'custom_authorizations' => $user->custom_authorizations,
                 'can_access_pos' => $user->can('access_pos') || $user->can('AccessPos'),
+                'can_access_warehouse_check' => $user->can('ViewAny:WarehouseCheck') || $user->can('Create:WarehouseCheck'),
             ]
         ]);
     }

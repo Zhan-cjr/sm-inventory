@@ -217,7 +217,14 @@
             @endif
 
             <div class="form-group">
-                <label for="supplier_id" class="form-label">SUPPLIER / VENDOR</label>
+                <label for="supplier_search" class="form-label">SUPPLIER / VENDOR</label>
+                <input
+                    type="text"
+                    id="supplier_search"
+                    placeholder="Ketik nama supplier untuk mencari..."
+                    oninput="filterSupplierOptions(this.value)"
+                    style="width: 100%; padding: 12px 16px; border-radius: 14px; border: 1px solid var(--border-color); background-color: var(--bg-color); color: var(--text-color); font-family: inherit; font-size: 0.9rem; font-weight: 600; outline: none; margin-bottom: 8px;"
+                >
                 <select id="supplier_id" name="supplier_id" class="wh-select" onchange="filterPOsBySupplier(this.value)">
                     <option value="">-- Pilih Supplier --</option>
                     @foreach($suppliers as $supplier)
@@ -304,6 +311,39 @@
 
 <script>
 const purchaseOrders = @json($purchaseOrders);
+const allSuppliers = @json($suppliers->map(fn ($s) => ['id' => $s->id, 'name' => $s->name])->values());
+
+function filterSupplierOptions(query) {
+    const supplierSelect = document.getElementById('supplier_id');
+    const q = String(query || '').trim().toLowerCase();
+    const prevValue = supplierSelect.value;
+
+    const matched = q
+        ? allSuppliers.filter(s => String(s.name || '').toLowerCase().includes(q))
+        : allSuppliers;
+
+    supplierSelect.innerHTML = '';
+    const defaultOpt = document.createElement('option');
+    defaultOpt.value = '';
+    defaultOpt.textContent = matched.length === 0 ? '-- Supplier Tidak Ditemukan --' : `-- Pilih Supplier (${matched.length}) --`;
+    supplierSelect.appendChild(defaultOpt);
+
+    matched.forEach(s => {
+        const opt = document.createElement('option');
+        opt.value = s.id;
+        opt.textContent = s.name;
+        supplierSelect.appendChild(opt);
+    });
+
+    if (matched.length === 1) {
+        supplierSelect.value = matched[0].id;
+        filterPOsBySupplier(matched[0].id);
+    } else if (prevValue && matched.some(s => String(s.id) === String(prevValue))) {
+        supplierSelect.value = prevValue;
+    } else {
+        filterPOsBySupplier('');
+    }
+}
 
 function filterPOsBySupplier(supplierId) {
     const poSelect = document.getElementById('po_number');

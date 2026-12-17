@@ -299,6 +299,10 @@ Route::prefix('v1')->group(function () {
         Route::post('/stock-audits/{id}/finish', [\App\Http\Controllers\Api\V1\StockAuditApiController::class, 'finish']);
         Route::post('/stock-audits/{id}/adjust', [\App\Http\Controllers\Api\V1\StockAuditApiController::class, 'applyAdjustment']);
 
+        // Warehouse Check (Pengecekan Gudang PWA & Offline Sync)
+        Route::get('/warehouse-checks/sync-data', [\App\Http\Controllers\Api\V1\WarehouseCheckApiController::class, 'syncData']);
+        Route::post('/warehouse-checks/submit/{po_id}', [\App\Http\Controllers\Api\V1\WarehouseCheckApiController::class, 'submit']);
+
         // Manager Dashboard Metrics
         Route::get('/dashboard/metrics', [\App\Http\Controllers\Api\V1\DashboardController::class, 'metrics']);
         Route::get('/dashboard/low-stock', [\App\Http\Controllers\Api\V1\DashboardController::class, 'lowStockProducts']);

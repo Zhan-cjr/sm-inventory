@@ -8,6 +8,7 @@ import {
   ShoppingBag,
   TrendingUp,
   ClipboardCheck,
+  PackageCheck,
   LogOut,
   Sun,
   Moon,
@@ -57,6 +58,7 @@ export function MobileLayout({ user, onLogout }) {
   const hasEcommerceAuth = user?.custom_authorizations?.includes('PROCESS_ECOMMERCE');
   const hasSmartOrderAuth = user?.custom_authorizations?.includes('ACCESS_SMART_ORDER');
   const hasStockAuditAuth = user?.custom_authorizations?.includes('ACCESS_STOCK_AUDIT');
+  const hasWarehouseCheckAuth = Boolean(user?.can_access_warehouse_check);
   const hasBIAIAuth = user?.custom_authorizations?.includes('ACCESS_BI_AI');
   const hasAuthMenu = (user?.pos_authorizations && user.pos_authorizations.length > 0) ||
     user?.custom_authorizations?.includes('APPROVE_PO') ||
@@ -139,6 +141,16 @@ export function MobileLayout({ user, onLogout }) {
           >
             <ClipboardCheck size={22} color="#f59e0b" />
             <span>Sidak SO</span>
+          </button>
+        )}
+
+        {hasWarehouseCheckAuth && (
+          <button
+            className={`dock-item ${isActive('/mobile/warehouse-check') ? 'active' : ''}`}
+            onClick={() => navigate('/mobile/warehouse-check')}
+          >
+            <PackageCheck size={22} color="#10b981" />
+            <span>Cek Gudang</span>
           </button>
         )}
 
