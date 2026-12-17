@@ -372,12 +372,15 @@ export const usePosCart = ({
   };
 
   // Calculations
-  const subtotal = items.reduce((sum, item) => sum + (item.quantity * parseFloat(item.unitPrice)) - (item.quantity * (item.manualDiscount || 0)), 0);
+  const grossSubtotal = items.reduce((sum, item) => sum + (item.quantity * parseFloat(item.unitPrice)), 0);
+  const totalItemManualDiscount = items.reduce((sum, item) => sum + (item.quantity * (item.manualDiscount || 0)), 0);
+  const subtotal = grossSubtotal - totalItemManualDiscount;
   const { totalDiscount, appliedPromos } = discountEngine?.current?.calculateTotalDiscount(
     items,
     selectedCustomer ? { memberTier: selectedCustomer.member_tier, tierDiscountPercent: selectedCustomer.tier_discount_percent } : { memberTier: 'REGULAR', tierDiscountPercent: 0 },
     subtotal
   ) || { totalDiscount: 0, appliedPromos: [] };
+  const totalAccumulatedDiscount = totalItemManualDiscount + totalDiscount + manualTotalDiscount;
   const finalAmount = Math.round(subtotal - totalDiscount - manualTotalDiscount);
 
   const handleManualDiscountItem = (type) => {
@@ -513,7 +516,10 @@ export const usePosCart = ({
     isRecallModalOpen,
     setIsRecallModalOpen,
     subtotal,
+    grossSubtotal,
+    totalItemManualDiscount,
     totalDiscount,
+    totalAccumulatedDiscount,
     appliedPromos,
     finalAmount,
     addItemToTransaction,

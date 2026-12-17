@@ -15,6 +15,7 @@ export class DiscountEngine {
       item.discountPerItem = 0;
       item.discount_per_item = 0; // Clear snake_case artifact
       item.promotionId = null;
+      item.promoName = null;
     });
 
     // Apply base tier discount first
@@ -71,6 +72,7 @@ export class DiscountEngine {
            const appliedItemDiscount = Math.min(itemDiscount, maxDiscount);
            item.discountPerItem = (item.discountPerItem || 0) + (appliedItemDiscount / item.quantity);
            item.promotionId = promo.id;
+           item.promoName = promo.name;
            return sum + appliedItemDiscount; 
         }, 0);
       } else {
@@ -110,6 +112,7 @@ export class DiscountEngine {
                 const applied = (index === eligibleItems.length - 1) ? remainingDiscount : portion;
                 item.discountPerItem = (item.discountPerItem || 0) + (applied / item.quantity);
                 item.promotionId = promo.id;
+                item.promoName = promo.name;
                 remainingDiscount -= applied;
             });
         }
@@ -221,6 +224,7 @@ export class DiscountEngine {
       // Alokasikan diskon ke rewardItem agar tercatat di struk dan backend
       rewardItem.discountPerItem = (rewardItem.discountPerItem || 0) + (totalDiscount / rewardItem.quantity);
       rewardItem.promotionId = promo.id;
+      rewardItem.promoName = promo.name;
     }
 
     return totalDiscount;

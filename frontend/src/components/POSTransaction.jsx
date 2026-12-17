@@ -294,7 +294,10 @@ export const POSTransaction = ({
     isRecallModalOpen,
     setIsRecallModalOpen,
     subtotal,
+    grossSubtotal,
+    totalItemManualDiscount,
     totalDiscount,
+    totalAccumulatedDiscount,
     appliedPromos,
     finalAmount,
     addItemToTransaction,
@@ -1060,8 +1063,11 @@ export const POSTransaction = ({
           requestAuthorization={requestAuthorization}
           removeItem={removeItem}
           subtotal={subtotal}
+          grossSubtotal={grossSubtotal}
+          totalItemManualDiscount={totalItemManualDiscount}
           totalDiscount={totalDiscount}
           manualTotalDiscount={manualTotalDiscount}
+          totalAccumulatedDiscount={totalAccumulatedDiscount}
           selectedCustomer={selectedCustomer}
           pointRedemptionEnabled={pointRedemptionEnabled}
           minimumPointsToRedeem={minimumPointsToRedeem}

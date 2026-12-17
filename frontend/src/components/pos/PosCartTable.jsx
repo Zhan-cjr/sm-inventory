@@ -17,8 +17,11 @@ const PosCartTable = ({
   requestAuthorization,
   removeItem,
   subtotal,
+  grossSubtotal,
+  totalItemManualDiscount,
   totalDiscount,
   manualTotalDiscount,
+  totalAccumulatedDiscount,
   selectedCustomer,
   pointRedemptionEnabled,
   minimumPointsToRedeem,
@@ -211,7 +214,11 @@ const PosCartTable = ({
                 </td>
               </tr>
             ) : (
-              items.map((item, index) => (
+              items.map((item, index) => {
+                const itemManualTotal = Math.round((item.manualDiscount || 0) * item.quantity);
+                const itemPromoTotal = Math.round((item.discountPerItem || 0) * item.quantity);
+                const itemNetTotal = Math.max(0, (item.quantity * item.unitPrice) - itemManualTotal - itemPromoTotal);
+                return (
                 <tr
                   key={item.productId}
                   className={`cart-row animate-slide-in ${item.productId === lastScannedProductId ? 'highlight-row' : ''}`}
@@ -221,10 +228,22 @@ const PosCartTable = ({
                     <div className="prod-cell">
                       <span className="sku">{item.sku}</span>
                       <span className="name">{item.name}</span>
-                      {item.manualDiscount > 0 && (
-                        <span className="item-discount-tag">
-                          Manual Disc: -{formatCurrency(item.manualDiscount)}
-                        </span>
+                      {(itemManualTotal > 0 || itemPromoTotal > 0) && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', marginTop: '2px' }}>
+                          {itemManualTotal > 0 && (
+                            <span className="item-discount-tag">
+                              Manual Disc: -{formatCurrency(itemManualTotal)}
+                            </span>
+                          )}
+                          {itemPromoTotal > 0 && (
+                            <span
+                              className="item-discount-tag"
+                              style={{ background: 'rgba(16, 185, 129, 0.12)', color: '#059669' }}
+                            >
+                              Promo{item.promoName ? ` (${item.promoName})` : ''}: -{formatCurrency(itemPromoTotal)}
+                            </span>
+                          )}
+                        </div>
                       )}
                     </div>
                   </td>
@@ -233,9 +252,7 @@ const PosCartTable = ({
                     <span style={{ fontWeight: 'bold', fontSize: '1.1rem' }}>{item.quantity}</span>
                   </td>
                   <td className="subtotal-cell">
-                    {formatCurrency(
-                      item.quantity * item.unitPrice - item.quantity * (item.manualDiscount || 0)
-                    )}
+                    {formatCurrency(itemNetTotal)}
                   </td>
                   <td>
                     <button
@@ -246,7 +263,8 @@ const PosCartTable = ({
                     </button>
                   </td>
                 </tr>
-              ))
+                );
+              })
             )}
           </tbody>
         </table>
@@ -279,13 +297,13 @@ const PosCartTable = ({
           <div style={{ display: 'flex', gap: '1.5rem', fontSize: '0.95rem', color: 'var(--text-main)' }}>
             <div>
               <span style={{ color: 'var(--text-muted)' }}>Subtotal: </span>
-              <span style={{ fontWeight: '700' }}>{formatCurrency(subtotal)}</span>
+              <span style={{ fontWeight: '700' }}>{formatCurrency(grossSubtotal ?? subtotal)}</span>
             </div>
-            {totalDiscount + manualTotalDiscount > 0 && (
+            {(totalAccumulatedDiscount ?? (totalDiscount + manualTotalDiscount)) > 0 && (
               <div>
                 <span style={{ color: 'var(--text-muted)' }}>Diskon: </span>
                 <span style={{ fontWeight: '700', color: 'var(--danger)' }}>
-                  -{formatCurrency(totalDiscount + manualTotalDiscount)}
+                  -{formatCurrency(totalAccumulatedDiscount ?? (totalDiscount + manualTotalDiscount))}
                 </span>
               </div>
             )}
