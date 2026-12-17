@@ -350,7 +350,8 @@ export function MobileWarehouseCheck({ user, authToken }) {
   // RENDER: ACTIVE SCAN SCREEN
   if (activePo) {
     const items = activePo.items || [];
-    const filteredItems = items.filter((it) => {
+    const scannedItemsOnly = items.filter((it) => Number(scannedQtys[it.product_id] || 0) > 0);
+    const filteredItems = scannedItemsOnly.filter((it) => {
       const q = itemSearch.trim().toLowerCase();
       if (!q) return true;
       return (
@@ -359,7 +360,7 @@ export function MobileWarehouseCheck({ user, authToken }) {
         String(it.sku || '').toLowerCase().includes(q)
       );
     });
-    const completedCount = items.filter((it) => Number(scannedQtys[it.product_id] || 0) > 0).length;
+    const completedCount = scannedItemsOnly.length;
 
     return (
       <div style={{ padding: '12px 14px 90px' }}>
@@ -450,18 +451,24 @@ export function MobileWarehouseCheck({ user, authToken }) {
           </div>
         )}
 
-        <div style={{ marginBottom: 10 }}>
-          <input
-            type="text"
-            value={itemSearch}
-            onChange={(e) => setItemSearch(e.target.value)}
-            placeholder="Filter nama / barcode barang di PO..."
-            style={{ width: '100%', padding: '9px 12px', borderRadius: 10, border: '1px solid var(--border-light)', background: 'var(--bg-card)', color: 'var(--text-main)', fontSize: '0.85rem' }}
-          />
-        </div>
+        {completedCount > 0 && (
+          <div style={{ marginBottom: 10 }}>
+            <input
+              type="text"
+              value={itemSearch}
+              onChange={(e) => setItemSearch(e.target.value)}
+              placeholder="Filter barang yang sudah di-scan..."
+              style={{ width: '100%', padding: '9px 12px', borderRadius: 10, border: '1px solid var(--border-light)', background: 'var(--bg-card)', color: 'var(--text-main)', fontSize: '0.85rem' }}
+            />
+          </div>
+        )}
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 14 }}>
-          {filteredItems.map((it) => {
+          {completedCount === 0 ? (
+            <div className="mobile-card" style={{ textAlign: 'center', padding: '1.5rem 1rem', color: 'var(--text-muted)', fontSize: '0.84rem' }}>
+              Belum ada barang yang di-scan. Silakan scan barcode fisik barang atau gunakan kamera di atas untuk memunculkan item.
+            </div>
+          ) : filteredItems.map((it) => {
             const qty = Number(scannedQtys[it.product_id] || 0);
             const isOver = qty > Number(it.qty_po || 0);
             const isMatch = qty > 0 && qty === Number(it.qty_po || 0);
