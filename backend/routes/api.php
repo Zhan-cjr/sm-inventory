@@ -89,6 +89,7 @@ Route::prefix('v1')->group(function () {
         
         // Document Approvals (PO & Stock Adjustments)
         Route::get('/document-approvals/pending', [\App\Http\Controllers\Api\V1\DocumentApprovalController::class, 'pending']);
+        Route::get('/document-approvals/stock-card/{productId}', [\App\Http\Controllers\Api\V1\DocumentApprovalController::class, 'stockCard']);
         Route::get('/document-approvals/{id}/details', [\App\Http\Controllers\Api\V1\DocumentApprovalController::class, 'details']);
         Route::post('/document-approvals/{id}/{action}', [\App\Http\Controllers\Api\V1\DocumentApprovalController::class, 'action']);
         
@@ -106,12 +107,21 @@ Route::prefix('v1')->group(function () {
 
         Route::get('/user', function (Request $request) {
             $user = $request->user();
+            $spatieRoles = array_map('strtolower', $user->roles->pluck('name')->toArray());
+            $dbRole = $user->role;
+            $role = $dbRole ?: 'CASHIER';
+            if (in_array('superadmin', $spatieRoles) || in_array('super_admin', $spatieRoles) || strtolower((string) $dbRole) === 'superadmin' || strtolower((string) $dbRole) === 'super_admin') {
+                $role = 'SUPER_ADMIN';
+            } elseif (in_array('admin', $spatieRoles) || strtolower((string) $dbRole) === 'admin') {
+                $role = 'ADMIN';
+            }
+
             return response()->json([
                 'user' => [
                     'id' => $user->id,
                     'name' => $user->name,
                     'email' => $user->email,
-                    'role' => $user->role,
+                    'role' => $role,
                     'branch_id' => $user->branch_id,
                     'branch_name' => $user->branch?->name,
                     'branch_code' => $user->branch?->code,
@@ -132,6 +142,7 @@ Route::prefix('v1')->group(function () {
                     'pos_authorizations' => $user->pos_authorizations,
                     'custom_authorizations' => $user->custom_authorizations,
                     'can_access_pos' => $user->can('access_pos') || $user->can('AccessPos'),
+                    'can_access_warehouse_check' => $user->can('ViewAny:WarehouseCheck') || $user->can('Create:WarehouseCheck'),
                 ]
             ]);
         });

@@ -10,6 +10,7 @@ import {
   AlertTriangle, 
   QrCode, 
   ShieldCheck, 
+  PackageCheck,
   Store 
 } from 'lucide-react';
 import { MobileWeeklySalesChart } from './MobileWeeklySalesChart';
@@ -324,6 +325,22 @@ export function MobileDashboard({ user, authToken }) {
               <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Approve Supervisi</div>
             </div>
           </button>
+
+          {Boolean(user?.can_access_warehouse_check) && (
+            <button 
+              onClick={() => navigate('/mobile/warehouse-check')} 
+              className="pwa-card"
+              style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', border: 'none', cursor: 'pointer', textAlign: 'left', gridColumn: '1 / -1' }}
+            >
+              <div style={{ background: 'rgba(16, 185, 129, 0.15)', padding: '10px', borderRadius: '14px', color: '#10b981' }}>
+                <PackageCheck size={20} />
+              </div>
+              <div>
+                <div style={{ fontWeight: 700, fontSize: '0.88rem', color: 'var(--text-main)' }}>Pengecekan Gudang</div>
+                <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Cek Fisik PO (Mendukung Mode Offline Basement)</div>
+              </div>
+            </button>
+          )}
         </div>
       </div>
 

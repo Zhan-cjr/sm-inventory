@@ -1,189 +1,463 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { X } from 'lucide-react';
+import { X, History, ChevronLeft, ChevronRight } from 'lucide-react';
 
 export function MobileDocReviewModal({
   isOpen,
   onClose,
   loading,
   data,
+  authToken,
   onReject,
   onApprove
 }) {
+  const [stockCardOpen, setStockCardOpen] = useState(false);
+  const [stockCardLoading, setStockCardLoading] = useState(false);
+  const [stockCardError, setStockCardError] = useState(null);
+  const [stockCardData, setStockCardData] = useState(null);
+  const [stockCardParams, setStockCardParams] = useState({ productId: null, branchId: null, page: 1 });
+
+  useEffect(() => {
+    if (!isOpen) {
+      setStockCardOpen(false);
+      setStockCardData(null);
+      setStockCardError(null);
+      setStockCardParams({ productId: null, branchId: null, page: 1 });
+    }
+  }, [isOpen]);
+
+  const fetchStockCardPage = async (productId, branchId, page = 1) => {
+    if (!productId || !branchId) return;
+    setStockCardOpen(true);
+    setStockCardLoading(true);
+    setStockCardError(null);
+    setStockCardParams({ productId, branchId, page });
+
+    try {
+      const token = authToken || localStorage.getItem('pos_token');
+      const res = await fetch(
+        `/api/v1/document-approvals/stock-card/${encodeURIComponent(productId)}?branch_id=${encodeURIComponent(branchId)}&page=${page}&per_page=15`,
+        {
+          headers: {
+            Accept: 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+        }
+      );
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json.message || 'Gagal memuat kartu stok.');
+      }
+      setStockCardData(json);
+    } catch (err) {
+      setStockCardError(err.message || 'Gagal memuat kartu stok.');
+    } finally {
+      setStockCardLoading(false);
+    }
+  };
+
+  const handleOpenStockCard = (productId, branchId) => {
+    setStockCardData(null);
+    fetchStockCardPage(productId, branchId, 1);
+  };
+
   if (!isOpen) return null;
 
   return createPortal(
-    <div
-      style={{
-        position: 'fixed',
-        top: 0,
-        left: 0,
-        right: 0,
-        bottom: 0,
-        background: 'rgba(0,0,0,0.72)',
-        zIndex: 99999,
-        display: 'flex',
-        justifyContent: 'center',
-        alignItems: 'flex-end',
-        animation: 'fadeIn 0.2s ease-out'
-      }}
-      onClick={onClose}
-    >
+    <>
       <div
-        className="pwa-card"
         style={{
-          width: '100%',
-          maxWidth: '500px',
-          maxHeight: '85vh',
-          overflowY: 'auto',
-          borderBottomLeftRadius: 0,
-          borderBottomRightRadius: 0,
-          padding: '1.5rem',
-          animation: 'slideUp 0.3s ease-out'
+          position: 'fixed',
+          top: 0,
+          left: 0,
+          right: 0,
+          bottom: 0,
+          background: 'rgba(0,0,0,0.72)',
+          zIndex: 99999,
+          display: 'flex',
+          justifyContent: 'center',
+          alignItems: 'flex-end',
+          animation: 'fadeIn 0.2s ease-out'
         }}
-        onClick={(e) => e.stopPropagation()}
+        onClick={onClose}
       >
         <div
+          className="pwa-card"
           style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            marginBottom: '1rem',
-            borderBottom: '1px solid var(--border-light)',
-            paddingBottom: '0.75rem'
+            width: '100%',
+            maxWidth: '500px',
+            maxHeight: '85vh',
+            overflowY: 'auto',
+            borderBottomLeftRadius: 0,
+            borderBottomRightRadius: 0,
+            padding: '1.5rem',
+            animation: 'slideUp 0.3s ease-out'
           }}
+          onClick={(e) => e.stopPropagation()}
         >
-          <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 800, color: 'var(--text-main)' }}>
-            Rincian Items Dokumen
-          </h3>
-          <button
-            onClick={onClose}
-            style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              marginBottom: '1rem',
+              borderBottom: '1px solid var(--border-light)',
+              paddingBottom: '0.75rem'
+            }}
           >
-            <X size={20} />
-          </button>
-        </div>
-
-        {loading ? (
-          <div style={{ textAlign: 'center', padding: '2rem' }}>
-            <div
-              className="spin"
-              style={{
-                width: '30px',
-                height: '30px',
-                border: '3px solid #3b82f6',
-                borderTopColor: 'transparent',
-                borderRadius: '50%',
-                margin: '0 auto'
-              }}
-            />
+            <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 800, color: 'var(--text-main)' }}>
+              Rincian Items Dokumen
+            </h3>
+            <button
+              onClick={onClose}
+              style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}
+            >
+              <X size={20} />
+            </button>
           </div>
-        ) : data ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-            <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
-              <div>No: <strong style={{ color: 'var(--text-main)' }}>{data.number}</strong></div>
-              <div>Tipe: <strong style={{ color: '#3b82f6' }}>{data.type}</strong></div>
-              {data.supplier && <div>Supplier: <strong style={{ color: 'var(--text-main)' }}>{data.supplier}</strong></div>}
-              {data.over_order_reason && (
-                <div style={{ marginTop: '6px', padding: '6px 10px', background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.25)', borderRadius: '8px', color: '#d97706', fontWeight: 600, maxHeight: '110px', overflowY: 'auto', fontSize: '0.78rem', lineHeight: 1.4 }}>
-                  📝 Alasan Over-Order: &ldquo;{data.over_order_reason}&rdquo;
-                </div>
-              )}
-              {data.notes && !data.over_order_reason && (
-                <div style={{ marginTop: '4px', fontStyle: 'italic' }}>
-                  Catatan: &ldquo;{data.notes}&rdquo;
-                </div>
-              )}
-            </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
-              {(data.type === 'Otorisasi Penerimaan Qty Gudang'
-                ? data.items?.filter(item => item.diff > 0)
-                : data.items
-              )?.map((item, idx) => (
-                <div
-                  key={idx}
-                  style={{
-                    background: 'rgba(255,255,255,0.04)',
-                    border: '1px solid var(--border-light)',
-                    padding: '0.85rem',
-                    borderRadius: '14px'
-                  }}
-                >
-                  <div style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-main)', marginBottom: '4px' }}>
-                    {item.product_name}
+          {loading ? (
+            <div style={{ textAlign: 'center', padding: '2rem' }}>
+              <div
+                className="spin"
+                style={{
+                  width: '30px',
+                  height: '30px',
+                  border: '3px solid #3b82f6',
+                  borderTopColor: 'transparent',
+                  borderRadius: '50%',
+                  margin: '0 auto'
+                }}
+              />
+            </div>
+          ) : data ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+                <div>No: <strong style={{ color: 'var(--text-main)' }}>{data.number}</strong></div>
+                <div>Tipe: <strong style={{ color: '#3b82f6' }}>{data.type}</strong></div>
+                {data.branch_name && <div>Cabang: <strong style={{ color: 'var(--text-main)' }}>{data.branch_name}</strong></div>}
+                {data.supplier && <div>Supplier: <strong style={{ color: 'var(--text-main)' }}>{data.supplier}</strong></div>}
+                {data.over_order_reason && (
+                  <div style={{ marginTop: '6px', padding: '6px 10px', background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.25)', borderRadius: '8px', color: '#d97706', fontWeight: 600, maxHeight: '110px', overflowY: 'auto', fontSize: '0.78rem', lineHeight: 1.4 }}>
+                    📝 Alasan Over-Order: &ldquo;{data.over_order_reason}&rdquo;
                   </div>
-                  {data.type === 'Otorisasi PO' ? (
-                    <div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem', color: 'var(--text-muted)', marginBottom: '4px' }}>
-                        <span>
-                          Order: <strong style={{ color: (item.qty > item.qty_saran && item.qty_saran > 0) ? '#ef4444' : 'var(--text-main)' }}>{item.qty}</strong>
-                          {item.qty_saran !== undefined && (
-                            <span style={{ marginLeft: '4px', color: '#059669' }}>(Saran: {item.qty_saran})</span>
-                          )}
-                        </span>
-                        <strong style={{ color: '#10b981' }}>Rp {parseFloat(item.subtotal).toLocaleString('id-ID')}</strong>
+                )}
+                {data.notes && !data.over_order_reason && (
+                  <div style={{ marginTop: '4px', fontStyle: 'italic' }}>
+                    Catatan: &ldquo;{data.notes}&rdquo;
+                  </div>
+                )}
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                {(data.type === 'Otorisasi Penerimaan Qty Gudang'
+                  ? data.items?.filter(item => item.diff > 0)
+                  : data.items
+                )?.map((item, idx) => (
+                  <div
+                    key={idx}
+                    style={{
+                      background: 'rgba(255,255,255,0.04)',
+                      border: '1px solid var(--border-light)',
+                      padding: '0.85rem',
+                      borderRadius: '14px'
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px', marginBottom: '4px' }}>
+                      <div style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-main)', flex: 1 }}>
+                        {item.product_name}
                       </div>
-                      <div style={{ display: 'flex', gap: '10px', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                        <span>Stok: <strong>{item.current_stock ?? 0}</strong></span>
-                        <span>Jual 30hr: <strong>{item.avg_sales_per_month ?? 0}</strong>/bln</span>
-                      </div>
-                      {item.over_order_reason && (
-                        <div style={{ marginTop: '4px', fontSize: '0.74rem', color: '#d97706', background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.2)', padding: '2px 7px', borderRadius: '6px', fontWeight: 600 }}>
-                          ↳ 💡 {item.over_order_reason}
-                        </div>
+                      {item.product_id && data.branch_id && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenStockCard(item.product_id, data.branch_id)}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            padding: '4px 8px',
+                            borderRadius: '8px',
+                            border: '1px solid rgba(59, 130, 246, 0.35)',
+                            background: 'rgba(59, 130, 246, 0.12)',
+                            color: '#3b82f6',
+                            fontSize: '0.72rem',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            whiteSpace: 'nowrap',
+                            flexShrink: 0,
+                          }}
+                        >
+                          <History size={12} />
+                          Kartu Stok
+                        </button>
                       )}
                     </div>
+                    {data.type === 'Otorisasi PO' ? (
+                      <div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem', color: 'var(--text-muted)', marginBottom: '4px' }}>
+                          <span>
+                            Order: <strong style={{ color: (item.qty > item.qty_saran && item.qty_saran > 0) ? '#ef4444' : 'var(--text-main)' }}>{item.qty}</strong>
+                            {item.qty_saran !== undefined && (
+                              <span style={{ marginLeft: '4px', color: '#059669' }}>(Saran: {item.qty_saran})</span>
+                            )}
+                          </span>
+                          <strong style={{ color: '#10b981' }}>Rp {parseFloat(item.subtotal).toLocaleString('id-ID')}</strong>
+                        </div>
+                        <div style={{ display: 'flex', gap: '10px', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                          <span>Stok: <strong>{item.current_stock ?? 0}</strong></span>
+                          <span>Jual 30hr: <strong>{item.avg_sales_per_month ?? 0}</strong>/bln</span>
+                        </div>
+                        {item.over_order_reason && (
+                          <div style={{ marginTop: '4px', fontSize: '0.74rem', color: '#d97706', background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.2)', padding: '2px 7px', borderRadius: '6px', fontWeight: 600 }}>
+                            ↳ 💡 {item.over_order_reason}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                        <span>Stok: {item.old_qty} &rarr; {item.new_qty}</span>
+                        <strong style={{ color: item.diff < 0 ? '#ef4444' : '#10b981' }}>
+                          {item.diff > 0 ? '+' : ''}{item.diff}
+                        </strong>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.5rem' }}>
+                <button
+                  onClick={() => onReject(data.id)}
+                  style={{
+                    flex: 1,
+                    padding: '0.85rem',
+                    borderRadius: '14px',
+                    border: '1px solid #ef4444',
+                    background: 'rgba(239, 68, 68, 0.1)',
+                    color: '#ef4444',
+                    fontWeight: 800,
+                    fontSize: '0.9rem',
+                    cursor: 'pointer'
+                  }}
+                >
+                  Tolak Dokumen
+                </button>
+                <button
+                  onClick={() => onApprove(data.id)}
+                  style={{
+                    flex: 1,
+                    padding: '0.85rem',
+                    borderRadius: '14px',
+                    border: 'none',
+                    background: '#10b981',
+                    color: 'white',
+                    fontWeight: 800,
+                    fontSize: '0.9rem',
+                    cursor: 'pointer'
+                  }}
+                >
+                  Setujui Dokumen
+                </button>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      {/* Kartu Stok Modal Sheet */}
+      {stockCardOpen && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.76)',
+            zIndex: 100001,
+            display: 'flex',
+            justifyContent: 'center',
+            alignItems: 'flex-end',
+          }}
+          onClick={() => setStockCardOpen(false)}
+        >
+          <div
+            className="pwa-card"
+            style={{
+              width: '100%',
+              maxWidth: '500px',
+              maxHeight: '88vh',
+              overflowY: 'auto',
+              borderBottomLeftRadius: 0,
+              borderBottomRightRadius: 0,
+              padding: '1.25rem',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-light)', paddingBottom: '0.7rem', marginBottom: '0.85rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <History size={18} color="#3b82f6" />
+                <h4 style={{ margin: 0, fontSize: '1rem', fontWeight: 800, color: 'var(--text-main)' }}>
+                  Kartu Stok Cabang
+                </h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStockCardOpen(false)}
+                style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            {stockCardLoading ? (
+              <div style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
+                Memuat riwayat kartu stok...
+              </div>
+            ) : stockCardError ? (
+              <div style={{ padding: '0.85rem', borderRadius: '10px', background: 'rgba(239,68,68,0.12)', color: '#ef4444', fontSize: '0.83rem', fontWeight: 600 }}>
+                {stockCardError}
+              </div>
+            ) : stockCardData ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                  <div style={{ fontWeight: 800, fontSize: '0.95rem', color: 'var(--text-main)' }}>
+                    {stockCardData.product?.name}
+                  </div>
+                  <div style={{ fontFamily: 'monospace', marginTop: '2px' }}>
+                    {stockCardData.product?.sku} {stockCardData.product?.barcode ? `/ ${stockCardData.product.barcode}` : ''}
+                  </div>
+                  <div style={{ marginTop: '4px' }}>
+                    Cabang: <strong style={{ color: '#3b82f6' }}>{stockCardData.branch?.name}</strong>
+                  </div>
+                </div>
+
+                {stockCardData.stock && (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
+                    <div style={{ padding: '8px', borderRadius: '10px', background: 'rgba(16,185,129,0.1)', textAlign: 'center' }}>
+                      <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 700 }}>LAYAK JUAL</div>
+                      <div style={{ fontSize: '0.95rem', fontWeight: 800, color: '#10b981' }}>{stockCardData.stock.salable_quantity}</div>
+                    </div>
+                    <div style={{ padding: '8px', borderRadius: '10px', background: 'rgba(245,158,11,0.1)', textAlign: 'center' }}>
+                      <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 700 }}>BS / KARANTINA</div>
+                      <div style={{ fontSize: '0.95rem', fontWeight: 800, color: '#f59e0b' }}>{stockCardData.stock.quantity_damaged}</div>
+                    </div>
+                    <div style={{ padding: '8px', borderRadius: '10px', background: 'rgba(59,130,246,0.1)', textAlign: 'center' }}>
+                      <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 700 }}>TOTAL FISIK</div>
+                      <div style={{ fontSize: '0.95rem', fontWeight: 800, color: '#3b82f6' }}>{stockCardData.stock.quantity_on_hand}</div>
+                    </div>
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                      Riwayat Mutasi ({stockCardData.pagination?.total ?? stockCardData.logs?.length ?? 0})
+                    </div>
+                    {stockCardData.pagination && stockCardData.pagination.last_page > 1 && (
+                      <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', fontWeight: 600 }}>
+                        Hal {stockCardData.pagination.current_page} / {stockCardData.pagination.last_page}
+                      </div>
+                    )}
+                  </div>
+                  {(!stockCardData.logs || stockCardData.logs.length === 0) ? (
+                    <div style={{ padding: '1.25rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.82rem' }}>
+                      Belum ada riwayat kartu stok di cabang ini.
+                    </div>
                   ) : (
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-                      <span>Stok: {item.old_qty} &rarr; {item.new_qty}</span>
-                      <strong style={{ color: item.diff < 0 ? '#ef4444' : '#10b981' }}>
-                        {item.diff > 0 ? '+' : ''}{item.diff}
-                      </strong>
+                    stockCardData.logs.map((log) => {
+                      const isIn = Number(log.quantity_change) > 0;
+                      const isOut = Number(log.quantity_change) < 0;
+                      return (
+                        <div
+                          key={log.id}
+                          style={{
+                            padding: '8px 10px',
+                            borderRadius: '10px',
+                            border: '1px solid var(--border-light)',
+                            background: 'rgba(255,255,255,0.03)',
+                            fontSize: '0.78rem',
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                            <span style={{ fontWeight: 700, color: 'var(--text-main)' }}>{log.log_type}</span>
+                            <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{log.date}</span>
+                          </div>
+                          <div style={{ fontFamily: 'monospace', fontSize: '0.72rem', color: '#3b82f6', marginTop: '2px' }}>
+                            {log.doc_number || '-'}
+                          </div>
+                          {(log.reason_code || log.notes) && (
+                            <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+                              {[log.reason_code, log.notes].filter(Boolean).join(' - ')}
+                            </div>
+                          )}
+                          <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '5px', paddingTop: '4px', borderTop: '1px dashed var(--border-light)', fontSize: '0.75rem' }}>
+                            <span style={{ color: 'var(--text-muted)' }}>Awal: <strong>{log.quantity_before}</strong></span>
+                            <span style={{ fontWeight: 800, color: isIn ? '#10b981' : isOut ? '#ef4444' : 'var(--text-main)' }}>
+                              {isIn ? `+${log.quantity_change}` : log.quantity_change}
+                            </span>
+                            <span style={{ color: 'var(--text-main)' }}>Akhir: <strong>{log.quantity_after}</strong></span>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+
+                  {stockCardData.pagination && stockCardData.pagination.last_page > 1 && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginTop: '8px', paddingTop: '8px', borderTop: '1px solid var(--border-light)' }}>
+                      <button
+                        type="button"
+                        disabled={stockCardLoading || stockCardData.pagination.current_page <= 1}
+                        onClick={() => fetchStockCardPage(stockCardParams.productId, stockCardParams.branchId, stockCardData.pagination.current_page - 1)}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          padding: '7px 12px',
+                          borderRadius: '10px',
+                          border: '1px solid var(--border-light)',
+                          background: 'rgba(255,255,255,0.05)',
+                          color: stockCardData.pagination.current_page <= 1 ? 'var(--text-muted)' : 'var(--text-main)',
+                          opacity: stockCardData.pagination.current_page <= 1 ? 0.45 : 1,
+                          fontSize: '0.78rem',
+                          fontWeight: 700,
+                          cursor: stockCardData.pagination.current_page <= 1 ? 'not-allowed' : 'pointer',
+                        }}
+                      >
+                        <ChevronLeft size={15} /> Sebelumnya
+                      </button>
+
+                      <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-muted)' }}>
+                        {stockCardData.pagination.current_page} / {stockCardData.pagination.last_page}
+                      </span>
+
+                      <button
+                        type="button"
+                        disabled={stockCardLoading || stockCardData.pagination.current_page >= stockCardData.pagination.last_page}
+                        onClick={() => fetchStockCardPage(stockCardParams.productId, stockCardParams.branchId, stockCardData.pagination.current_page + 1)}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          padding: '7px 12px',
+                          borderRadius: '10px',
+                          border: '1px solid var(--border-light)',
+                          background: 'rgba(255,255,255,0.05)',
+                          color: stockCardData.pagination.current_page >= stockCardData.pagination.last_page ? 'var(--text-muted)' : 'var(--text-main)',
+                          opacity: stockCardData.pagination.current_page >= stockCardData.pagination.last_page ? 0.45 : 1,
+                          fontSize: '0.78rem',
+                          fontWeight: 700,
+                          cursor: stockCardData.pagination.current_page >= stockCardData.pagination.last_page ? 'not-allowed' : 'pointer',
+                        }}
+                      >
+                        Berikutnya <ChevronRight size={15} />
+                      </button>
                     </div>
                   )}
                 </div>
-              ))}
-            </div>
-
-            <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.5rem' }}>
-              <button
-                onClick={() => onReject(data.id)}
-                style={{
-                  flex: 1,
-                  padding: '0.85rem',
-                  borderRadius: '14px',
-                  border: '1px solid #ef4444',
-                  background: 'rgba(239, 68, 68, 0.1)',
-                  color: '#ef4444',
-                  fontWeight: 800,
-                  fontSize: '0.9rem',
-                  cursor: 'pointer'
-                }}
-              >
-                Tolak Dokumen
-              </button>
-              <button
-                onClick={() => onApprove(data.id)}
-                style={{
-                  flex: 1,
-                  padding: '0.85rem',
-                  borderRadius: '14px',
-                  border: 'none',
-                  background: '#10b981',
-                  color: 'white',
-                  fontWeight: 800,
-                  fontSize: '0.9rem',
-                  cursor: 'pointer'
-                }}
-              >
-                Setujui Dokumen
-              </button>
-            </div>
+              </div>
+            ) : null}
           </div>
-        ) : null}
-      </div>
-    </div>,
+        </div>
+      )}
+    </>,
     document.body
   );
 }

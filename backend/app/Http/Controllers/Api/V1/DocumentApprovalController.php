@@ -138,7 +138,7 @@ class DocumentApprovalController extends Controller
         $modelClass = get_class($model);
 
         if ($modelClass === \App\Models\PurchaseOrder::class) {
-            $model->load(['items.product:id,name,sku', 'supplier:id,name', 'division:id,name']);
+            $model->load(['items.product:id,name,sku', 'supplier:id,name', 'division:id,name', 'branch:id,name']);
             $supplierName = $model->supplier?->name;
             if ($model->division?->name) {
                 $supplierName .= ' (' . $model->division->name . ')';
@@ -151,6 +151,8 @@ class DocumentApprovalController extends Controller
                 'type' => 'Otorisasi PO',
                 'number' => $model->po_number,
                 'supplier' => $supplierName,
+                'branch_id' => $model->branch_id,
+                'branch_name' => $model->branch?->name,
                 'date' => $model->po_date?->format('d-m-Y'),
                 'total' => $model->total_amount,
                 'notes' => $model->notes,
@@ -173,6 +175,7 @@ class DocumentApprovalController extends Controller
                     $currentStock = $stockQuery->sum('quantity_on_hand');
 
                     return [
+                        'product_id' => $item->product_id,
                         'product_name' => $item->product?->name,
                         'product_sku' => $item->product?->sku,
                         'qty' => (float)$item->quantity_ordered,
@@ -186,16 +189,19 @@ class DocumentApprovalController extends Controller
                 })
             ]);
         } elseif ($modelClass === \App\Models\StockAdjustment::class) {
-            $model->load(['items.product:id,name,sku', 'adjustmentReason:id,name']);
+            $model->load(['items.product:id,name,sku', 'adjustmentReason:id,name', 'branch:id,name']);
             return response()->json([
                 'type' => 'Otorisasi Koreksi Stok',
                 'number' => $model->adjustment_number,
+                'branch_id' => $model->branch_id,
+                'branch_name' => $model->branch?->name,
                 'reason' => $model->adjustmentReason?->name,
                 'date' => $model->adjustment_date ? \Carbon\Carbon::parse($model->adjustment_date)->format('d-m-Y') : null,
                 'total' => $model->total_value,
                 'notes' => $model->notes,
                 'items' => $model->items->map(function ($item) {
                     return [
+                        'product_id' => $item->product_id,
                         'product_name' => $item->product?->name,
                         'product_sku' => $item->product?->sku,
                         'old_qty' => $item->previous_quantity,
@@ -205,16 +211,21 @@ class DocumentApprovalController extends Controller
                 })
             ]);
         } elseif ($modelClass === \App\Models\WarehouseCheck::class) {
-            $model->load(['items.product:id,name,sku', 'purchaseOrder.supplier:id,name']);
+            $model->load(['items.product:id,name,sku', 'purchaseOrder.supplier:id,name', 'purchaseOrder.branch:id,name', 'branch:id,name']);
+            $resolvedBranchId = $model->branch_id ?: $model->purchaseOrder?->branch_id;
+            $resolvedBranchName = $model->branch?->name ?: $model->purchaseOrder?->branch?->name;
             return response()->json([
                 'type' => 'Otorisasi Penerimaan Qty Gudang',
                 'number' => 'Cek PO: ' . ($model->purchaseOrder?->po_number ?? '-'),
                 'supplier' => $model->purchaseOrder?->supplier?->name,
+                'branch_id' => $resolvedBranchId,
+                'branch_name' => $resolvedBranchName,
                 'date' => $model->created_at?->format('d-m-Y'),
                 'total' => $model->items->sum('qty_scanned'),
                 'notes' => $model->notes,
                 'items' => $model->items->map(function ($item) {
                     return [
+                        'product_id' => $item->product_id,
                         'product_name' => $item->product?->name,
                         'product_sku' => $item->product?->sku,
                         'old_qty' => $item->qty_po,
@@ -226,5 +237,69 @@ class DocumentApprovalController extends Controller
         }
         
         return response()->json(['message' => 'Type not supported'], 400);
+    }
+
+    public function stockCard(Request $request, string $productId)
+    {
+        $user = $request->user();
+        $canView = $user && (
+            $user->hasCustomAuthorization('APPROVE_PO') ||
+            $user->hasCustomAuthorization('APPROVE_STOCK_ADJUSTMENT') ||
+            $user->hasCustomAuthorization('APPROVE_GR_OVERQUANTITY') ||
+            $user->can('ViewAny:InventoryLog')
+        );
+
+        if (!$canView) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $branchId = $request->query('branch_id') ?: $user->branch_id;
+        if (!$branchId) {
+            return response()->json(['message' => 'Cabang tidak ditemukan untuk kartu stok ini.'], 422);
+        }
+
+        $product = \App\Models\Product::select('id', 'name', 'sku', 'barcode')->findOrFail($productId);
+        $branch = \App\Models\Branch::select('id', 'name', 'code')->findOrFail($branchId);
+        $stock = \App\Models\Stock::where('product_id', $productId)
+            ->where('branch_id', $branchId)
+            ->first();
+
+        $perPage = min(50, max(5, (int) $request->query('per_page', 15)));
+        $paginator = \App\Models\InventoryLog::where('product_id', $productId)
+            ->where('branch_id', $branchId)
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->paginate($perPage);
+
+        $logs = collect($paginator->items())->map(function ($log) {
+            return [
+                'id' => $log->id,
+                'date' => $log->created_at?->format('d/m/Y H:i'),
+                'doc_number' => $log->display_doc_number,
+                'log_type' => $log->log_type,
+                'reason_code' => $log->reason_code,
+                'notes' => $log->notes,
+                'quantity_before' => (float) $log->quantity_before,
+                'quantity_change' => (float) $log->quantity_change,
+                'quantity_after' => (float) $log->quantity_after,
+            ];
+        })->values();
+
+        return response()->json([
+            'product' => $product,
+            'branch' => $branch,
+            'stock' => $stock ? [
+                'salable_quantity' => (float) $stock->salable_quantity,
+                'quantity_damaged' => (float) $stock->quantity_damaged,
+                'quantity_on_hand' => (float) $stock->quantity_on_hand,
+            ] : null,
+            'logs' => $logs,
+            'pagination' => [
+                'current_page' => $paginator->currentPage(),
+                'last_page' => $paginator->lastPage(),
+                'per_page' => $paginator->perPage(),
+                'total' => $paginator->total(),
+            ],
+        ]);
     }
 }

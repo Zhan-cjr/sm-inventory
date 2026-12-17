@@ -352,6 +352,7 @@ export function MobileAuthQueue({ authToken, user }) {
         onClose={() => setShowModal(false)}
         loading={modalLoading}
         data={modalData}
+        authToken={authToken}
         onReject={(id) => {
           setShowModal(false);
           handleRejectClick(id);
