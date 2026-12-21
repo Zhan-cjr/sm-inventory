@@ -824,7 +824,7 @@
                 @endif
                 @if(($riskSummary['over_count'] ?? 0) > 0)
                     <span>
-                        Melebihi Saran: <strong>{{ $riskSummary['over_count'] }} item (Rp {{ number_format($riskSummary['over_amount'], 0, ',', '.') }})</strong>
+                        Melebihi Saran: <strong>{{ $riskSummary['over_count'] }} item (+{{ number_format($riskSummary['over_excess_qty'] ?? 0, 0) }} qty — selisih Rp {{ number_format($riskSummary['over_excess_amount'] ?? 0, 0, ',', '.') }})</strong>
                     </span>
                 @endif
                 <span>
@@ -834,8 +834,10 @@
             <div style="margin-top: 0.35rem; font-size: 0.75rem; line-height: 1.4; opacity: 0.92;">
                 @if($isHighRisk)
                     💡 <strong>Catatan Bisnis:</strong> {{ $riskSummary['slow_percent'] }}% nilai PO ini masuk ke barang lambat/belum laku. Dana sebesar <strong>Rp {{ number_format($riskSummary['slow_amount'], 0, ',', '.') }}</strong> berisiko tertahan lebih lama di rak sehingga mengurangi ruang modal putar untuk barang yang cepat laku (<em>Fast Moving</em>).
-                @else
+                @elseif(($riskSummary['slow_count'] ?? 0) > 0)
                     💡 <strong>Tips Cash Flow:</strong> Pertimbangkan menunda atau mengecilkan qty item lambat/belum laku (Rp {{ number_format($riskSummary['slow_amount'], 0, ',', '.') }}) agar modal toko lebih banyak berputar di barang <em>Fast Moving</em>.
+                @else
+                    💡 <strong>Tips Over-Order:</strong> Terdapat {{ $riskSummary['over_count'] ?? 0 }} item dipesan melebihi saran order (kelebihan +{{ number_format($riskSummary['over_excess_qty'] ?? 0, 0) }} qty senilai <strong>Rp {{ number_format($riskSummary['over_excess_amount'] ?? 0, 0, ',', '.') }}</strong>). Pastikan kelebihan ini sesuai kebutuhan atau minimal kemasan dus agar stok tidak menumpuk.
                 @endif
             </div>
         </div>

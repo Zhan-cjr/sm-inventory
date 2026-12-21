@@ -1751,6 +1751,8 @@ class PurchaseOrderPos extends Component implements HasActions, HasForms
         $totalAmount = 0.0;
         $overCount = 0;
         $overAmount = 0.0;
+        $overExcessQty = 0.0;
+        $overExcessAmount = 0.0;
         $slowCount = 0;
         $slowAmount = 0.0;
         $deadCount = 0;
@@ -1769,6 +1771,10 @@ class PurchaseOrderPos extends Component implements HasActions, HasForms
             if ($qty > $qtySaran) {
                 $overCount++;
                 $overAmount += $subtotal;
+                $excessQty = $qty - $qtySaran;
+                $overExcessQty += $excessQty;
+                $unitNet = $qty > 0 ? ($subtotal / $qty) : (float) ($item['unit_cost'] ?? 0);
+                $overExcessAmount += ($excessQty * $unitNet);
             }
 
             $isDead = (float) ($item['sales_90d'] ?? 0) <= 0 && (float) ($item['avg_bln'] ?? 0) <= 0;
@@ -1796,6 +1802,8 @@ class PurchaseOrderPos extends Component implements HasActions, HasForms
             'total_amount' => $totalAmount,
             'over_count' => $overCount,
             'over_amount' => $overAmount,
+            'over_excess_qty' => $overExcessQty,
+            'over_excess_amount' => $overExcessAmount,
             'slow_count' => $slowCount,
             'slow_amount' => $slowAmount,
             'slow_percent' => $slowPercent,
