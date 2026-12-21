@@ -840,4 +840,162 @@ class SuggestedOrderService
             return $neededStockIds;
         });
     }
+
+    /**
+     * Build smart insight badges (retur, slow moving, OOS, kemasan dus, PO jalan) for PO items.
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    public function getPoItemInsights(\App\Models\PurchaseOrder $po): array
+    {
+        $po->loadMissing(['items.product']);
+        $branchId = $po->branch_id;
+        $productIds = $po->items->pluck('product_id')->filter()->unique()->values()->all();
+        if (empty($productIds)) {
+            return [];
+        }
+
+        $stocks = Stock::whereIn('product_id', $productIds)
+            ->when($branchId, fn ($q) => $q->where('branch_id', $branchId))
+            ->get()
+            ->groupBy('product_id');
+
+        $sales30Map = $this->getBranchSales30Days($branchId);
+        $sales90Map = $this->getBranchSales90Days($branchId);
+        $onOrderMap = $branchId ? $this->getBranchOnOrderQuantities($branchId) : [];
+
+        // Latest purchase return per product in last 90 days
+        $returnsRaw = DB::table('purchase_return_items')
+            ->join('purchase_returns', 'purchase_return_items.purchase_return_id', '=', 'purchase_returns.id')
+            ->whereIn('purchase_return_items.product_id', $productIds)
+            ->when($branchId, fn ($q) => $q->where('purchase_returns.branch_id', $branchId))
+            ->where('purchase_returns.return_date', '>=', now()->subDays(90)->toDateString())
+            ->whereIn('purchase_returns.status', ['approved', 'completed', 'APPROVED', 'COMPLETED', 'returned', 'RETURNED'])
+            ->orderByDesc('purchase_returns.return_date')
+            ->select('purchase_return_items.product_id', 'purchase_return_items.quantity', 'purchase_returns.return_date')
+            ->get()
+            ->groupBy('product_id');
+
+        $earliestTx = $branchId
+            ? DB::table('transactions')
+                ->where('branch_id', $branchId)
+                ->where(fn ($q) => $q->where('is_voided', 0)->orWhereNull('is_voided'))
+                ->min('created_at')
+            : null;
+        $earliestLive = $earliestTx ? Carbon::parse($earliestTx) : null;
+
+        $insights = [];
+        foreach ($po->items as $item) {
+            $pid = $item->product_id;
+            $product = $item->product;
+            if (!$pid || !$product) {
+                continue;
+            }
+
+            $stockRows = $stocks->get($pid);
+            $stockModel = $stockRows?->first();
+            $currentStock = $stockRows ? (float) $stockRows->sum('quantity_on_hand') : 0.0;
+            $minQty = (float) ($stockModel->min_qty ?? 0);
+            $safetyStock = (float) ($stockModel->safety_stock ?? 0);
+
+            $avgBln = ($item->sales_30d !== null && (float) $item->sales_30d > 0)
+                ? (float) $item->sales_30d
+                : (float) ($sales30Map[$pid] ?? 0);
+            $sales90d = (float) ($sales90Map[$pid] ?? 0);
+
+            $lastReturn = null;
+            $retRow = $returnsRaw->get($pid)?->first();
+            if ($retRow) {
+                $retDate = Carbon::parse($retRow->return_date);
+                $lastReturn = [
+                    'qty' => (float) $retRow->quantity,
+                    'days_ago' => (int) $retDate->diffInDays(now()),
+                    'date' => $retRow->return_date,
+                ];
+            }
+
+            $isEmptyDueToReturn = false;
+            if ($currentStock <= 0 && $lastReturn !== null && $avgBln <= 0 && $sales90d < 10) {
+                $hasNewReceipt = DB::table('goods_receipt_items')
+                    ->join('goods_receipts', 'goods_receipt_items.goods_receipt_id', '=', 'goods_receipts.id')
+                    ->where('goods_receipt_items.product_id', $pid)
+                    ->when($branchId, fn ($q) => $q->where('goods_receipts.branch_id', $branchId))
+                    ->where('goods_receipts.receipt_date', '>', $lastReturn['date'])
+                    ->whereIn('goods_receipts.status', ['COMPLETED', 'completed', 'APPROVED', 'approved', 'received'])
+                    ->exists();
+                $isEmptyDueToReturn = !$hasNewReceipt;
+            }
+
+            $isStockCritical = ($currentStock <= 0)
+                || ($minQty > 0 && $currentStock <= $minQty)
+                || ($safetyStock > 0 && $currentStock <= $safetyStock);
+
+            $isOosWithHistory = !$isEmptyDueToReturn && $avgBln <= 0 && $isStockCritical && $sales90d >= 10;
+
+            $qtySaran = (float) ($item->quantity_suggested ?? 0);
+            $isSlowMovingAlert = !$isEmptyDueToReturn
+                && !$isOosWithHistory
+                && ($qtySaran > 0 || ($minQty > 0 && $currentStock < $minQty))
+                && $sales90d < 10
+                && $avgBln <= 2;
+
+            $lastSaleDate = null;
+            $daysSinceLastSale = null;
+            $sales180d = null;
+            if (($isSlowMovingAlert || $isOosWithHistory) && $branchId) {
+                $salesMeta = DB::table('all_sales_items')
+                    ->where('branch_id', $branchId)
+                    ->where('product_id', $pid)
+                    ->where('quantity', '>', 0)
+                    ->selectRaw('MAX(transaction_date) as last_sale_at, SUM(CASE WHEN transaction_date >= ? THEN quantity ELSE 0 END) as qty_180d', [
+                        now()->subDays(180)->toDateTimeString(),
+                    ])
+                    ->first();
+
+                $live180d = (float) ($salesMeta->qty_180d ?? 0);
+                if (!empty($salesMeta->last_sale_at)) {
+                    $lastSaleCarbon = Carbon::parse($salesMeta->last_sale_at);
+                    $lastSaleDate = $lastSaleCarbon->format('d/m/Y');
+                    $daysSinceLastSale = (int) $lastSaleCarbon->diffInDays(now());
+                }
+
+                $hist180d = 0.0;
+                if (!$earliestLive || $earliestLive->gt(now()->subDays(180))) {
+                    $sixMonthsAgo = now()->subMonths(6)->startOfMonth();
+                    $hist180d = (float) DB::table('product_monthly_sales_histories')
+                        ->where('branch_id', $branchId)
+                        ->where('product_id', $pid)
+                        ->whereRaw('(year * 100 + month) >= ?', [(int) $sixMonthsAgo->format('Ym')])
+                        ->when($earliestLive, fn ($q) => $q->whereRaw('(year * 100 + month) < ?', [(int) $earliestLive->format('Ym')]))
+                        ->sum('quantity_sold');
+                }
+                $sales180d = (int) round($live180d + $hist180d);
+            }
+
+            $cartonSize = self::extractCartonQuantity($product);
+            $cartonText = null;
+            $basisQty = $qtySaran > 0 ? $qtySaran : (float) $item->quantity_ordered;
+            if ($basisQty > 0 && $cartonSize && $cartonSize > 1) {
+                $dusCount = (int) ceil($basisQty / $cartonSize);
+                $cartonText = "{$dusCount} Dus (" . ($dusCount * $cartonSize) . " pcs)";
+            }
+
+            $insights[$pid] = [
+                'current_stock' => $currentStock,
+                'avg_sales_per_month' => $avgBln,
+                'sales_90d' => round($sales90d, 1),
+                'sales_180d' => $sales180d,
+                'last_sale_date' => $lastSaleDate,
+                'days_since_last_sale' => $daysSinceLastSale,
+                'last_return' => $lastReturn,
+                'is_empty_due_to_return' => $isEmptyDueToReturn,
+                'is_oos_with_history' => $isOosWithHistory,
+                'is_slow_moving_alert' => $isSlowMovingAlert,
+                'carton_text' => $cartonText,
+                'on_order_qty' => (float) ($onOrderMap[$pid] ?? 0),
+            ];
+        }
+
+        return $insights;
+    }
 }

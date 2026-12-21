@@ -62,11 +62,22 @@ class ViewPurchaseOrder extends Page
                 ->requiresConfirmation()
                 ->modalHeading('Tolak Pesanan Pembelian')
                 ->visible(fn () => strtolower((string) $this->record->status) === 'pending_approval' && (bool) auth()->user()?->hasCustomAuthorization('APPROVE_PO'))
-                ->form([
+                ->form(fn () => [
+                    \Filament\Forms\Components\CheckboxList::make('flagged_item_ids')
+                        ->label('Tandai Item yang Mengganjal (Opsional)')
+                        ->options(
+                            $this->record->items()->with('product:id,name')->get()->mapWithKeys(function ($item) {
+                                $name = $item->product?->name ?? '-';
+                                $ord = number_format((float) $item->quantity_ordered, 0);
+                                $saran = number_format((float) ($item->quantity_suggested ?? 0), 0);
+                                return [$item->id => "{$name} (Order: {$ord} | Saran: {$saran})"];
+                            })->toArray()
+                        )
+                        ->columns(1),
                     \Filament\Forms\Components\Textarea::make('notes')->label('Alasan Penolakan')->required(),
                 ])
                 ->action(function (array $data) {
-                    $this->record->reject(auth()->id(), $data['notes']);
+                    $this->record->rejectWithFlaggedItems(auth()->id(), $data['notes'], $data['flagged_item_ids'] ?? []);
                     \Filament\Notifications\Notification::make()
                         ->title("PO {$this->record->po_number} Ditolak")
                         ->warning()

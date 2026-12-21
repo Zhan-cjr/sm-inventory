@@ -173,10 +173,21 @@ class PurchaseOrdersTable
                     ->color('danger')
                     ->requiresConfirmation()
                     ->visible(fn (\App\Models\PurchaseOrder $record) => $record->status === 'pending_approval' && auth()->user()->hasCustomAuthorization('APPROVE_PO'))
-                    ->form([
-                        \Filament\Forms\Components\Textarea::make('notes')->label('Alasan Penolakan')->required()
+                    ->form(fn (\App\Models\PurchaseOrder $record) => [
+                        \Filament\Forms\Components\CheckboxList::make('flagged_item_ids')
+                            ->label('Tandai Item yang Mengganjal (Opsional)')
+                            ->options(
+                                $record->items()->with('product:id,name')->get()->mapWithKeys(function ($item) {
+                                    $name = $item->product?->name ?? '-';
+                                    $ord = number_format((float) $item->quantity_ordered, 0);
+                                    $saran = number_format((float) ($item->quantity_suggested ?? 0), 0);
+                                    return [$item->id => "{$name} (Order: {$ord} | Saran: {$saran})"];
+                                })->toArray()
+                            )
+                            ->columns(1),
+                        \Filament\Forms\Components\Textarea::make('notes')->label('Alasan Penolakan')->required(),
                     ])
-                    ->action(fn (\App\Models\PurchaseOrder $record, array $data) => $record->reject(auth()->id(), $data['notes'])),
+                    ->action(fn (\App\Models\PurchaseOrder $record, array $data) => $record->rejectWithFlaggedItems(auth()->id(), $data['notes'], $data['flagged_item_ids'] ?? [])),
 
                 ViewAction::make(),
                 EditAction::make(),

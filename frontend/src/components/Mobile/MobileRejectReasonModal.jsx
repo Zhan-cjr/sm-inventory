@@ -5,6 +5,7 @@ export function MobileRejectReasonModal({
   onClose,
   rejectReason,
   setRejectReason,
+  flaggedCount = 0,
   onConfirm
 }) {
   if (!isOpen) return null;
@@ -31,9 +32,25 @@ export function MobileRejectReasonModal({
         style={{ width: '100%', maxWidth: '400px' }}
         onClick={(e) => e.stopPropagation()}
       >
-        <h3 style={{ margin: '0 0 1rem 0', fontSize: '1.1rem', fontWeight: 800, color: 'var(--text-main)' }}>
+        <h3 style={{ margin: '0 0 0.75rem 0', fontSize: '1.1rem', fontWeight: 800, color: 'var(--text-main)' }}>
           Input Alasan Penolakan
         </h3>
+        {flaggedCount > 0 && (
+          <div
+            style={{
+              marginBottom: '0.75rem',
+              padding: '0.5rem 0.75rem',
+              borderRadius: '10px',
+              background: 'rgba(239, 68, 68, 0.12)',
+              border: '1px solid rgba(239, 68, 68, 0.35)',
+              color: '#ef4444',
+              fontSize: '0.78rem',
+              fontWeight: 700
+            }}
+          >
+            {flaggedCount} item ditandai bermasalah dan akan diteruskan ke pembuat PO.
+          </div>
+        )}
         <textarea
           value={rejectReason}
           onChange={(e) => setRejectReason(e.target.value)}

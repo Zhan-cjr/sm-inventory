@@ -146,4 +146,34 @@ public function goodsReceipts(): HasMany
             return $candidate;
         });
     }
+
+    /**
+     * Mark specific PO items as flagged by approver and reject the PO with a summary note.
+     */
+    public function rejectWithFlaggedItems($userId, ?string $notes = null, array $flaggedItemIds = []): void
+    {
+        $this->items()->update([
+            'is_flagged_rejected' => false,
+            'approver_reject_note' => null,
+        ]);
+
+        $cleanIds = array_values(array_unique(array_filter(array_map('strval', $flaggedItemIds))));
+        $finalNotes = trim((string) $notes);
+
+        if (!empty($cleanIds)) {
+            $items = $this->items()->with('product:id,name')->whereIn('id', $cleanIds)->get();
+            if ($items->isNotEmpty()) {
+                $shortNote = $finalNotes !== '' ? mb_substr($finalNotes, 0, 255) : null;
+                $this->items()->whereIn('id', $items->pluck('id')->all())->update([
+                    'is_flagged_rejected' => true,
+                    'approver_reject_note' => $shortNote,
+                ]);
+
+                $names = $items->map(fn ($it) => $it->product?->name ?? $it->id)->implode(', ');
+                $finalNotes = ($finalNotes !== '' ? $finalNotes . "\n" : '') . "Item ditandai: {$names}";
+            }
+        }
+
+        $this->reject($userId, $finalNotes !== '' ? $finalNotes : null);
+    }
 }

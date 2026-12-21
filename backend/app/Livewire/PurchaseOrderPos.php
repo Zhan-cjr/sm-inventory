@@ -173,6 +173,8 @@ class PurchaseOrderPos extends Component implements HasActions, HasForms
                 );
                 $cartItem['id'] = $item->id;
                 $cartItem['over_order_reason'] = $item->over_order_reason;
+                $cartItem['is_flagged_rejected'] = (bool) $item->is_flagged_rejected;
+                $cartItem['approver_reject_note'] = $item->approver_reject_note;
                 $this->cart[] = $cartItem;
             }
         } else {

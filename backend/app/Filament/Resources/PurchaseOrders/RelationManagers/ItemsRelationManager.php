@@ -87,6 +87,11 @@ class ItemsRelationManager extends RelationManager
                     ->label('ID')
                     ->searchable(),
                 TextColumn::make('product.name')
+                    ->label('Produk')
+                    ->description(fn (\App\Models\PurchaseOrderItem $record): ?string => $record->is_flagged_rejected
+                        ? '⚠️ Ditandai Approver' . ($record->approver_reject_note ? ": {$record->approver_reject_note}" : '')
+                        : null)
+                    ->color(fn (\App\Models\PurchaseOrderItem $record): ?string => $record->is_flagged_rejected ? 'danger' : null)
                     ->searchable(),
                 TextColumn::make('quantity_ordered')
                     ->numeric()

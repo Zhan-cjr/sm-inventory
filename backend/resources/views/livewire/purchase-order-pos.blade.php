@@ -540,6 +540,15 @@
                                     </button>
                                 </div>
 
+                                {{-- Approver Flagged Reject Badge --}}
+                                @if(!empty($item['is_flagged_rejected']))
+                                    <div style="margin-top: 0.3rem;">
+                                        <span style="display: inline-flex; align-items: center; gap: 0.3rem; font-size: 0.72rem; font-weight: 800; padding: 0.18rem 0.55rem; border-radius: 0.375rem; background-color: #fee2e2; color: #991b1b; border: 1px solid #fca5a5;">
+                                            ⚠️ Ditandai Approver{{ !empty($item['approver_reject_note']) ? ': ' . $item['approver_reject_note'] : '' }}
+                                        </span>
+                                    </div>
+                                @endif
+
                                 {{-- Promo Supplier Badge --}}
                                 @if(!empty($item['promo_note']))
                                     <div style="margin-top: 0.25rem;">

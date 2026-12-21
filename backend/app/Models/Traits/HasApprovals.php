@@ -14,6 +14,12 @@ trait HasApprovals
     public function requestApproval($notes = null, $level = 1)
     {
         $this->update(['status' => 'pending_approval']);
+        if ($this instanceof \App\Models\PurchaseOrder) {
+            $this->items()->update([
+                'is_flagged_rejected' => false,
+                'approver_reject_note' => null,
+            ]);
+        }
         $approval = $this->approvals()->create([
             'status' => 'pending',
             'notes' => $notes,
@@ -88,8 +94,16 @@ trait HasApprovals
         }
         
         $reasonText = null;
-        if ($modelClass === 'PurchaseOrder' && !empty($this->over_order_reason)) {
-            $reasonText = $this->over_order_reason;
+        if ($modelClass === 'PurchaseOrder') {
+            $overCount = $this->items()
+                ->whereColumn('quantity_ordered', '>', 'quantity_suggested')
+                ->where('quantity_suggested', '>', 0)
+                ->count();
+            if ($overCount > 0) {
+                $reasonText = "Terdapat {$overCount} item melebihi saran order (klik Tampilkan Rincian untuk melihat alasan & badge).";
+            } elseif (!empty($this->over_order_reason)) {
+                $reasonText = "Ada catatan over-order (klik Tampilkan Rincian untuk detail).";
+            }
         } elseif ($approval && !empty($approval->notes)) {
             $reasonText = $approval->notes;
         }
@@ -109,17 +123,24 @@ trait HasApprovals
 
         $replyMarkup = null;
         if ($approval) {
-            $replyMarkup = json_encode([
-                'inline_keyboard' => [
-                    [
-                        ['text' => '✅ Setuju', 'callback_data' => "action:approve:{$approval->id}"],
-                        ['text' => '❌ Tolak', 'callback_data' => "action:reject:{$approval->id}"]
-                    ],
-                    [
-                        ['text' => '🔍 Tampilkan Rincian (Review)', 'callback_data' => "action:review:{$approval->id}"]
-                    ]
+            $keyboard = [
+                [
+                    ['text' => '✅ Setuju', 'callback_data' => "action:approve:{$approval->id}"],
+                    ['text' => '❌ Tolak', 'callback_data' => "action:reject:{$approval->id}"]
+                ],
+                [
+                    ['text' => '🔍 Tampilkan Rincian (Review)', 'callback_data' => "action:review:{$approval->id}"]
                 ]
-            ]);
+            ];
+            if ($modelClass === 'PurchaseOrder') {
+                $pwaUrl = rtrim((string) (config('app.frontend_url') ?: env('FRONTEND_URL') ?: config('app.url')), '/') . '/pos';
+                if (str_starts_with($pwaUrl, 'https://')) {
+                    $keyboard[] = [
+                        ['text' => '📝 Review & Tandai Item (PWA)', 'url' => $pwaUrl]
+                    ];
+                }
+            }
+            $replyMarkup = json_encode(['inline_keyboard' => $keyboard]);
         }
 
         $sentMessages = [];

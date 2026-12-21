@@ -48,6 +48,7 @@ export function MobileAuthQueue({ authToken, user }) {
   const [modalLoading, setModalLoading] = useState(false);
   const [showRejectModal, setShowRejectModal] = useState(false);
   const [rejectId, setRejectId] = useState(null);
+  const [rejectFlaggedItemIds, setRejectFlaggedItemIds] = useState([]);
   const [rejectReason, setRejectReason] = useState('');
 
   const fetchRequests = () => {
@@ -100,20 +101,21 @@ export function MobileAuthQueue({ authToken, user }) {
       .catch(err => console.error(err));
   };
 
-  const handleRejectClick = (id) => {
+  const handleRejectClick = (id, flaggedIds = []) => {
     setRejectId(id);
+    setRejectFlaggedItemIds(Array.isArray(flaggedIds) ? flaggedIds : []);
     setRejectReason('');
     setShowRejectModal(true);
   };
 
-  const handleDocAction = (id, action, reason = '') => {
+  const handleDocAction = (id, action, reason = '', flaggedIds = []) => {
     let payload = {};
     if (action === 'reject') {
       if (reason.trim() === '') {
         alert("Alasan penolakan wajib diisi.");
         return;
       }
-      payload = { notes: reason };
+      payload = { notes: reason, flagged_item_ids: flaggedIds };
     }
 
     fetch(`/api/v1/document-approvals/${id}/${action}`, {
@@ -353,9 +355,9 @@ export function MobileAuthQueue({ authToken, user }) {
         loading={modalLoading}
         data={modalData}
         authToken={authToken}
-        onReject={(id) => {
+        onReject={(id, flaggedIds) => {
           setShowModal(false);
-          handleRejectClick(id);
+          handleRejectClick(id, flaggedIds);
         }}
         onApprove={(id) => handleDocAction(id, 'approve')}
       />
@@ -366,8 +368,9 @@ export function MobileAuthQueue({ authToken, user }) {
         onClose={() => setShowRejectModal(false)}
         rejectReason={rejectReason}
         setRejectReason={setRejectReason}
+        flaggedCount={rejectFlaggedItemIds.length}
         onConfirm={() => {
-          handleDocAction(rejectId, 'reject', rejectReason);
+          handleDocAction(rejectId, 'reject', rejectReason, rejectFlaggedItemIds);
           setShowRejectModal(false);
         }}
       />

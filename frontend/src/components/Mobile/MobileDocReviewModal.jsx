@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { X, History, ChevronLeft, ChevronRight } from 'lucide-react';
+import { X, History, ChevronLeft, ChevronRight, Flag } from 'lucide-react';
 
 export function MobileDocReviewModal({
   isOpen,
@@ -16,6 +16,7 @@ export function MobileDocReviewModal({
   const [stockCardError, setStockCardError] = useState(null);
   const [stockCardData, setStockCardData] = useState(null);
   const [stockCardParams, setStockCardParams] = useState({ productId: null, branchId: null, page: 1 });
+  const [flaggedItemIds, setFlaggedItemIds] = useState([]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -23,8 +24,16 @@ export function MobileDocReviewModal({
       setStockCardData(null);
       setStockCardError(null);
       setStockCardParams({ productId: null, branchId: null, page: 1 });
+      setFlaggedItemIds([]);
     }
   }, [isOpen]);
+
+  const toggleFlagItem = (itemId) => {
+    if (!itemId) return;
+    setFlaggedItemIds((prev) =>
+      prev.includes(itemId) ? prev.filter((id) => id !== itemId) : [...prev, itemId]
+    );
+  };
 
   const fetchStockCardPage = async (productId, branchId, page = 1) => {
     if (!productId || !branchId) return;
@@ -153,12 +162,14 @@ export function MobileDocReviewModal({
                 {(data.type === 'Otorisasi Penerimaan Qty Gudang'
                   ? data.items?.filter(item => item.diff > 0)
                   : data.items
-                )?.map((item, idx) => (
+                )?.map((item, idx) => {
+                  const isFlagged = data.type === 'Otorisasi PO' && item.id && flaggedItemIds.includes(item.id);
+                  return (
                   <div
                     key={idx}
                     style={{
-                      background: 'rgba(255,255,255,0.04)',
-                      border: '1px solid var(--border-light)',
+                      background: isFlagged ? 'rgba(239, 68, 68, 0.12)' : 'rgba(255,255,255,0.04)',
+                      border: isFlagged ? '1px solid rgba(239, 68, 68, 0.55)' : '1px solid var(--border-light)',
                       padding: '0.85rem',
                       borderRadius: '14px'
                     }}
@@ -167,30 +178,55 @@ export function MobileDocReviewModal({
                       <div style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-main)', flex: 1 }}>
                         {item.product_name}
                       </div>
-                      {item.product_id && data.branch_id && (
-                        <button
-                          type="button"
-                          onClick={() => handleOpenStockCard(item.product_id, data.branch_id)}
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '4px',
-                            padding: '4px 8px',
-                            borderRadius: '8px',
-                            border: '1px solid rgba(59, 130, 246, 0.35)',
-                            background: 'rgba(59, 130, 246, 0.12)',
-                            color: '#3b82f6',
-                            fontSize: '0.72rem',
-                            fontWeight: 700,
-                            cursor: 'pointer',
-                            whiteSpace: 'nowrap',
-                            flexShrink: 0,
-                          }}
-                        >
-                          <History size={12} />
-                          Kartu Stok
-                        </button>
-                      )}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                        {data.type === 'Otorisasi PO' && item.id && (
+                          <button
+                            type="button"
+                            onClick={() => toggleFlagItem(item.id)}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              padding: '4px 8px',
+                              borderRadius: '8px',
+                              border: isFlagged ? '1px solid #ef4444' : '1px solid rgba(239, 68, 68, 0.35)',
+                              background: isFlagged ? '#ef4444' : 'rgba(239, 68, 68, 0.08)',
+                              color: isFlagged ? '#ffffff' : '#ef4444',
+                              fontSize: '0.72rem',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            <Flag size={11} />
+                            {isFlagged ? 'Ditandai' : 'Tandai'}
+                          </button>
+                        )}
+                        {item.product_id && data.branch_id && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenStockCard(item.product_id, data.branch_id)}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              padding: '4px 8px',
+                              borderRadius: '8px',
+                              border: '1px solid rgba(59, 130, 246, 0.35)',
+                              background: 'rgba(59, 130, 246, 0.12)',
+                              color: '#3b82f6',
+                              fontSize: '0.72rem',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              whiteSpace: 'nowrap',
+                              flexShrink: 0,
+                            }}
+                          >
+                            <History size={12} />
+                            Kartu Stok
+                          </button>
+                        )}
+                      </div>
                     </div>
                     {data.type === 'Otorisasi PO' ? (
                       <div>
@@ -203,10 +239,40 @@ export function MobileDocReviewModal({
                           </span>
                           <strong style={{ color: '#10b981' }}>Rp {parseFloat(item.subtotal).toLocaleString('id-ID')}</strong>
                         </div>
-                        <div style={{ display: 'flex', gap: '10px', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
                           <span>Stok: <strong>{item.current_stock ?? 0}</strong></span>
                           <span>Jual 30hr: <strong>{item.avg_sales_per_month ?? 0}</strong>/bln</span>
+                          {item.carton_text && (
+                            <span style={{ fontSize: '0.68rem', fontWeight: 700, padding: '1px 6px', borderRadius: '5px', background: 'rgba(16, 185, 129, 0.14)', color: '#059669', border: '1px solid rgba(16, 185, 129, 0.3)' }}>
+                              📦 {item.carton_text}
+                            </span>
+                          )}
+                          {item.on_order_qty > 0 && (
+                            <span style={{ fontSize: '0.68rem', fontWeight: 700, padding: '1px 6px', borderRadius: '5px', background: 'rgba(245, 158, 11, 0.14)', color: '#d97706', border: '1px solid rgba(245, 158, 11, 0.3)' }}>
+                              🚚 PO Jalan: {item.on_order_qty}
+                            </span>
+                          )}
+                          {item.last_return && !item.is_empty_due_to_return && (
+                            <span style={{ fontSize: '0.68rem', fontWeight: 700, padding: '1px 6px', borderRadius: '5px', background: 'rgba(239, 68, 68, 0.12)', color: '#dc2626', border: '1px solid rgba(239, 68, 68, 0.25)' }}>
+                              ↩️ Retur: {item.last_return.qty} pcs ({item.last_return.days_ago} hr lalu)
+                            </span>
+                          )}
                         </div>
+                        {item.is_empty_due_to_return && (
+                          <div style={{ marginTop: '5px', fontSize: '0.72rem', fontWeight: 700, color: '#9f1239', background: '#ffe4e6', border: '1px solid #fecdd3', padding: '3px 7px', borderRadius: '6px' }}>
+                            ⚠️ Habis via Retur ({item.last_return?.days_ago ?? 0} hr lalu) — Disarankan Discontinue
+                          </div>
+                        )}
+                        {!item.is_empty_due_to_return && item.is_slow_moving_alert && (
+                          <div style={{ marginTop: '5px', fontSize: '0.72rem', fontWeight: 600, color: '#92400e', background: '#fef3c7', border: '1px solid #fde68a', padding: '3px 7px', borderRadius: '6px' }}>
+                            ℹ️ Slow Moving (90hr: {item.sales_90d ?? 0}{item.sales_180d !== null && item.sales_180d !== undefined ? ` • 6 Bln: ${item.sales_180d} pcs` : ''}{item.last_sale_date ? ` • Jual terakhir: ${item.last_sale_date}` : ''})
+                          </div>
+                        )}
+                        {!item.is_empty_due_to_return && !item.is_slow_moving_alert && item.is_oos_with_history && (
+                          <div style={{ marginTop: '5px', fontSize: '0.72rem', fontWeight: 600, color: '#92400e', background: '#fef3c7', border: '1px solid #fde68a', padding: '3px 7px', borderRadius: '6px' }}>
+                            ℹ️ {item.last_sale_date ? `Kosong sejak ${item.last_sale_date} (${item.days_since_last_sale ?? 0} hr lalu)` : 'Pasokan Macet'} • 90hr: {item.sales_90d ?? 0}{item.sales_180d !== null && item.sales_180d !== undefined ? ` • 6 Bln: ${item.sales_180d} pcs` : ''}
+                          </div>
+                        )}
                         {item.over_order_reason && (
                           <div style={{ marginTop: '4px', fontSize: '0.74rem', color: '#d97706', background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.2)', padding: '2px 7px', borderRadius: '6px', fontWeight: 600 }}>
                             ↳ 💡 {item.over_order_reason}
@@ -222,12 +288,13 @@ export function MobileDocReviewModal({
                       </div>
                     )}
                   </div>
-                ))}
+                  );
+                })}
               </div>
 
               <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.5rem' }}>
                 <button
-                  onClick={() => onReject(data.id)}
+                  onClick={() => onReject(data.id, flaggedItemIds)}
                   style={{
                     flex: 1,
                     padding: '0.85rem',
@@ -240,7 +307,7 @@ export function MobileDocReviewModal({
                     cursor: 'pointer'
                   }}
                 >
-                  Tolak Dokumen
+                  {flaggedItemIds.length > 0 ? `Tolak (${flaggedItemIds.length} Item Ditandai)` : 'Tolak Dokumen'}
                 </button>
                 <button
                   onClick={() => onApprove(data.id)}

@@ -114,11 +114,17 @@ class DocumentApprovalController extends Controller
         }
 
         $notes = $request->input('notes');
+        $flaggedItemIds = $request->input('flagged_item_ids', []);
 
         if ($action === 'approve') {
             $approval->approvable->approve($user->id, $notes ?: 'Disetujui dari Mobile App');
         } elseif ($action === 'reject') {
-            $approval->approvable->reject($user->id, $notes ?: 'Ditolak dari Mobile App');
+            $rejectNotes = $notes ?: 'Ditolak dari Mobile App';
+            if ($approval->approvable instanceof \App\Models\PurchaseOrder && is_array($flaggedItemIds) && !empty($flaggedItemIds)) {
+                $approval->approvable->rejectWithFlaggedItems($user->id, $rejectNotes, $flaggedItemIds);
+            } else {
+                $approval->approvable->reject($user->id, $rejectNotes);
+            }
         } else {
             return response()->json(['message' => 'Invalid action'], 400);
         }
@@ -145,7 +151,7 @@ class DocumentApprovalController extends Controller
             }
 
             $suggestedService = app(\App\Services\SuggestedOrderService::class);
-            $fallbackSales30 = null;
+            $insights = $suggestedService->getPoItemInsights($model);
 
             return response()->json([
                 'type' => 'Otorisasi PO',
@@ -158,23 +164,11 @@ class DocumentApprovalController extends Controller
                 'notes' => $model->notes,
                 'over_order_reason' => $model->over_order_reason,
                 'approval_notes' => $approval->notes,
-                'items' => $model->items->map(function ($item) use ($model, $suggestedService, &$fallbackSales30) {
-                    if ($item->sales_30d !== null && (float)$item->sales_30d > 0) {
-                        $soldLast30Days = (float)$item->sales_30d;
-                    } else {
-                        if ($fallbackSales30 === null) {
-                            $fallbackSales30 = $suggestedService->getBranchSales30Days($model->branch_id);
-                        }
-                        $soldLast30Days = (float)($fallbackSales30[$item->product_id] ?? 0);
-                    }
-
-                    $stockQuery = \App\Models\Stock::where('product_id', $item->product_id);
-                    if ($model->branch_id) {
-                        $stockQuery->where('branch_id', $model->branch_id);
-                    }
-                    $currentStock = $stockQuery->sum('quantity_on_hand');
+                'items' => $model->items->map(function ($item) use ($insights) {
+                    $meta = $insights[$item->product_id] ?? [];
 
                     return [
+                        'id' => $item->id,
                         'product_id' => $item->product_id,
                         'product_name' => $item->product?->name,
                         'product_sku' => $item->product?->sku,
@@ -182,9 +176,21 @@ class DocumentApprovalController extends Controller
                         'qty_saran' => (float)($item->quantity_suggested ?? 0),
                         'price' => (float)$item->unit_cost,
                         'subtotal' => (float)$item->subtotal,
-                        'avg_sales_per_month' => (float)$soldLast30Days,
-                        'current_stock' => (float)$currentStock,
+                        'avg_sales_per_month' => (float)($meta['avg_sales_per_month'] ?? 0),
+                        'current_stock' => (float)($meta['current_stock'] ?? 0),
+                        'sales_90d' => (float)($meta['sales_90d'] ?? 0),
+                        'sales_180d' => $meta['sales_180d'] ?? null,
+                        'last_sale_date' => $meta['last_sale_date'] ?? null,
+                        'days_since_last_sale' => $meta['days_since_last_sale'] ?? null,
+                        'last_return' => $meta['last_return'] ?? null,
+                        'is_empty_due_to_return' => (bool)($meta['is_empty_due_to_return'] ?? false),
+                        'is_oos_with_history' => (bool)($meta['is_oos_with_history'] ?? false),
+                        'is_slow_moving_alert' => (bool)($meta['is_slow_moving_alert'] ?? false),
+                        'carton_text' => $meta['carton_text'] ?? null,
+                        'on_order_qty' => (float)($meta['on_order_qty'] ?? 0),
                         'over_order_reason' => $item->over_order_reason,
+                        'is_flagged_rejected' => (bool)$item->is_flagged_rejected,
+                        'approver_reject_note' => $item->approver_reject_note,
                     ];
                 })
             ]);

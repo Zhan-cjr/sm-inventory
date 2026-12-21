@@ -294,6 +294,7 @@ class TelegramWebhookController extends Controller
                 if ($overItems->isEmpty()) {
                     $text .= "<i>Semua item (" . $model->items->count() . ") sesuai dengan saran order.</i>";
                 } else {
+                    $insights = $suggestedService->getPoItemInsights($model);
                     $count = 0;
                     foreach ($overItems as $item) {
                         if ($count >= 15) {
@@ -301,32 +302,41 @@ class TelegramWebhookController extends Controller
                             break;
                         }
 
-                        $stock = \App\Models\Stock::where('product_id', $item->product_id)
-                            ->where('branch_id', $model->branch_id)
-                            ->first();
-                        $currentStock = $stock ? (float)$stock->quantity_on_hand : 0;
+                        $meta = $insights[$item->product_id] ?? [];
+                        $currentStock = (float) ($meta['current_stock'] ?? 0);
+                        $avgBln = (float) ($meta['avg_sales_per_month'] ?? 0);
 
-                        // Gunakan snapshot sales_30d jika tersedia, jika tidak hitung dengan continuous stitching histori
-                        if ($item->sales_30d !== null && (float)$item->sales_30d > 0) {
-                            $avgBln = (float)$item->sales_30d;
-                        } else {
-                            if ($fallbackSales30 === null) {
-                                $fallbackSales30 = $suggestedService->getBranchSales30Days($model->branch_id);
-                            }
-                            $avgBln = (float)($fallbackSales30[$item->product_id] ?? 0);
+                        $badges = [];
+                        if (!empty($meta['is_empty_due_to_return'])) {
+                            $days = (int) ($meta['last_return']['days_ago'] ?? 0);
+                            $badges[] = "🔴 <i>Habis via Retur ({$days} hr lalu) — Disarankan Discontinue</i>";
+                        } elseif (!empty($meta['is_slow_moving_alert'])) {
+                            $s90 = (int) ($meta['sales_90d'] ?? 0);
+                            $s180 = $meta['sales_180d'] ?? null;
+                            $lastSale = $meta['last_sale_date'] ?? null;
+                            $extra = "90hr: {$s90}";
+                            if ($s180 !== null) $extra .= " • 6 Bln: {$s180} pcs";
+                            if ($lastSale) $extra .= " • Jual terakhir: {$lastSale}";
+                            $badges[] = "🟡 <i>Slow Moving ({$extra})</i>";
+                        } elseif (!empty($meta['is_oos_with_history'])) {
+                            $s90 = (int) ($meta['sales_90d'] ?? 0);
+                            $s180 = $meta['sales_180d'] ?? null;
+                            $lastSale = $meta['last_sale_date'] ?? null;
+                            $days = $meta['days_since_last_sale'] ?? null;
+                            $oosDesc = $lastSale ? "Kosong sejak {$lastSale} ({$days} hr lalu)" : "Pasokan Macet";
+                            $oosDesc .= " • 90hr: {$s90}";
+                            if ($s180 !== null) $oosDesc .= " • 6 Bln: {$s180} pcs";
+                            $badges[] = "🟡 <i>{$oosDesc}</i>";
                         }
 
-                        $oosInfo = '';
-                        if ($avgBln <= 0 && $currentStock <= 0) {
-                            if ($fallbackSales90 === null) {
-                                $fallbackSales90 = $suggestedService->getBranchSales90Days($model->branch_id);
-                            }
-                            $s90 = (float)($fallbackSales90[$item->product_id] ?? 0);
-                            if ($s90 >= 10) {
-                                $oosInfo = " ⚠️ <i>(Pasokan Macet, 90hr: " . (int)$s90 . " pcs)</i>";
-                            } elseif ($s90 > 0) {
-                                $oosInfo = " ⚠️ <i>(Slow Moving, 90hr: " . (int)$s90 . " pcs)</i>";
-                            }
+                        if (!empty($meta['carton_text'])) {
+                            $badges[] = "📦 <i>{$meta['carton_text']}</i>";
+                        }
+                        if (($meta['on_order_qty'] ?? 0) > 0) {
+                            $badges[] = "🚚 <i>PO Jalan: " . (float) $meta['on_order_qty'] . "</i>";
+                        }
+                        if (!empty($meta['last_return']) && empty($meta['is_empty_due_to_return'])) {
+                            $badges[] = "↩️ <i>Retur: " . (float) $meta['last_return']['qty'] . " pcs ({$meta['last_return']['days_ago']} hr lalu)</i>";
                         }
 
                         $promoInfo = '';
@@ -339,7 +349,10 @@ class TelegramWebhookController extends Controller
 
                         $prodName = htmlspecialchars($item->product->name ?? 'Unknown', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
                         $text .= "• <b>{$prodName}</b>\n";
-                        $text .= "  Order: <b>" . (float)$item->quantity_ordered . "</b> (Saran: " . (float)$item->quantity_suggested . " | Stok: {$currentStock} | Jual: {$avgBln}/bln){$oosInfo}{$promoInfo}\n";
+                        $text .= "  Order: <b>" . (float)$item->quantity_ordered . "</b> (Saran: " . (float)$item->quantity_suggested . " | Stok: {$currentStock} | Jual: {$avgBln}/bln){$promoInfo}\n";
+                        if (!empty($badges)) {
+                            $text .= "  " . implode(" | ", $badges) . "\n";
+                        }
                         if (!empty($item->over_order_reason)) {
                             $safeReason = htmlspecialchars($item->over_order_reason, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
                             $text .= "  ↳ 💡 <i>Alasan: {$safeReason}</i>\n";
