@@ -519,7 +519,7 @@
             </thead>
             <tbody @keydown="handleGridNav($event)">
                 @forelse($cart as $index => $item)
-                    <tr>
+                    <tr style="{{ !empty($item['is_flagged_rejected']) ? 'background-color: #fee2e2; border-left: 4px solid #dc2626;' : '' }}" class="{{ !empty($item['is_flagged_rejected']) ? 'dark:bg-red-950/40' : '' }}">
                         <td class="pos-grid-td" style="text-align: center;">{{ $loop->iteration }}</td>
                         @if(in_array('sku', $visibleColumns)) <td class="pos-grid-td">{{ $item['sku'] }}</td> @endif
                         @if(in_array('barcode', $visibleColumns)) <td class="pos-grid-td">{{ $item['barcode'] }}</td> @endif
@@ -684,7 +684,7 @@
                         @if(in_array('min_qty', $visibleColumns)) <td class="pos-grid-td" style="text-align: right; color: #ef4444;">{{ $item['min_qty'] }}</td> @endif
                         @if(in_array('max_qty', $visibleColumns)) <td class="pos-grid-td" style="text-align: right; color: #10b981;">{{ $item['max_qty'] }}</td> @endif
                         @if(in_array('qty_saran', $visibleColumns)) 
-                            <td class="pos-grid-td" style="text-align: right; font-weight: bold; color: #0284c7; background-color: #f0f9ff; vertical-align: top;">
+                            <td class="pos-grid-td" style="text-align: right; font-weight: bold; color: #0284c7; background-color: {{ !empty($item['is_flagged_rejected']) ? '#fecaca' : '#f0f9ff' }}; vertical-align: top;">
                                 <div>{{ $item['qty_saran'] }}</div>
                                 @if(!empty($item['saran_reason']))
                                     <div style="font-size: 0.62rem; font-weight: 500; color: #475569; margin-top: 2px; line-height: 1.25; white-space: normal; max-width: 145px; margin-left: auto;">
