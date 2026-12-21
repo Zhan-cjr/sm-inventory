@@ -833,7 +833,7 @@
             </div>
             <div style="margin-top: 0.35rem; font-size: 0.75rem; line-height: 1.4; opacity: 0.92;">
                 @if($isHighRisk)
-                    💡 <strong>Catatan Bisnis:</strong> {{ $riskSummary['slow_percent'] }}% nilai PO ini masuk ke barang lambat/belum laku. Meskipun barang bisa diretur, faktur supplier tetap harus dibayar saat jatuh tempo — dana sebesar <strong>Rp {{ number_format($riskSummary['slow_amount'], 0, ',', '.') }}</strong> berisiko tertahan di rak dan mengurangi modal putar untuk barang yang cepat laku.
+                    💡 <strong>Catatan Bisnis:</strong> {{ $riskSummary['slow_percent'] }}% nilai PO ini masuk ke barang lambat/belum laku. Dana sebesar <strong>Rp {{ number_format($riskSummary['slow_amount'], 0, ',', '.') }}</strong> berisiko tertahan lebih lama di rak sehingga mengurangi ruang modal putar untuk barang yang cepat laku (<em>Fast Moving</em>).
                 @else
                     💡 <strong>Tips Cash Flow:</strong> Pertimbangkan menunda atau mengecilkan qty item lambat/belum laku (Rp {{ number_format($riskSummary['slow_amount'], 0, ',', '.') }}) agar modal toko lebih banyak berputar di barang <em>Fast Moving</em>.
                 @endif
