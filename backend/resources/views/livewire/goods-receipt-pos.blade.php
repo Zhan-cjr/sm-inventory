@@ -583,10 +583,21 @@
                                          @php
                                              $isTaxable = $item['is_taxable'] ?? (!empty($item['product_id']) ? (\App\Models\Product::find($item['product_id'])?->is_taxable ?? true) : true);
                                          @endphp
-                                         @if($isTaxable)
-                                             <span style="display: inline-block; font-size: 0.65rem; font-weight: 800; padding: 1px 6px; border-radius: 4px; background-color: #dcfce7; color: #166534; border: 1px solid #bbf7d0; letter-spacing: 0.02em;" title="Produk Kena PPN ({{ (float)($taxRate ?? 11) }}%)">PPN</span>
+                                         @if(!$readOnly)
+                                             <button
+                                                 type="button"
+                                                 x-on:click="$dispatch('open-tax-confirm', { index: {{ $index }}, name: @js($item['name'] ?? ''), isTaxable: {{ $isTaxable ? 'true' : 'false' }} })"
+                                                 style="display: inline-block; font-size: 0.65rem; font-weight: 800; padding: 1px 6px; border-radius: 4px; cursor: pointer; letter-spacing: 0.02em; {{ $isTaxable ? 'background-color: #dcfce7; color: #166534; border: 1px solid #bbf7d0;' : 'background-color: #f1f5f9; color: #475569; border: 1px solid #cbd5e1;' }}"
+                                                 title="Klik untuk mengubah status {{ $isTaxable ? 'PPN ke Non-PPN' : 'Non-PPN ke PPN' }}"
+                                             >
+                                                 {{ $isTaxable ? 'PPN' : 'NonPPN' }}
+                                             </button>
                                          @else
-                                             <span style="display: inline-block; font-size: 0.65rem; font-weight: 800; padding: 1px 6px; border-radius: 4px; background-color: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; letter-spacing: 0.02em;" title="Produk Non-PPN (Bebas Pajak)">NonPPN</span>
+                                             @if($isTaxable)
+                                                 <span style="display: inline-block; font-size: 0.65rem; font-weight: 800; padding: 1px 6px; border-radius: 4px; background-color: #dcfce7; color: #166534; border: 1px solid #bbf7d0; letter-spacing: 0.02em;" title="Produk Kena PPN ({{ (float)($taxRate ?? 11) }}%)">PPN</span>
+                                             @else
+                                                 <span style="display: inline-block; font-size: 0.65rem; font-weight: 800; padding: 1px 6px; border-radius: 4px; background-color: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; letter-spacing: 0.02em;" title="Produk Non-PPN (Bebas Pajak)">NonPPN</span>
+                                             @endif
                                          @endif
                                          @if(!empty($item['promo_note']))
                                              <div style="margin-top: 0.25rem;">
@@ -908,7 +919,115 @@
     .dark .pos-dropdown-bg { background-color: #1f2937 !important; border-color: #374151 !important; }
     .dark .pos-dropdown-bg .dark\:text-gray-200 { color: #e5e7eb !important; }
     .dark .pos-dropdown-bg .dark\:text-gray-400 { color: #9ca3af !important; }
+    .tax-confirm-card { background-color: #ffffff; color: #111827; border: 1px solid #e5e7eb; }
+    .tax-confirm-footer { background-color: #f9fafb; border-top: 1px solid #e5e7eb; }
+    .tax-confirm-box { background-color: #f8fafc; border: 1px dashed #cbd5e1; }
+    .tax-confirm-cancel { background-color: #ffffff; color: #374151; border: 1px solid #d1d5db; }
+    .tax-confirm-subtext { color: #4b5563; }
+    .tax-confirm-note { color: #6b7280; }
+    .dark .tax-confirm-card { background-color: #1f2937; color: #f9fafb; border-color: #374151; }
+    .dark .tax-confirm-footer { background-color: #111827; border-top-color: #374151; }
+    .dark .tax-confirm-box { background-color: #111827; border-color: #4b5563; }
+    .dark .tax-confirm-cancel { background-color: #374151; color: #e5e7eb; border-color: #4b5563; }
+    .dark .tax-confirm-subtext { color: #d1d5db; }
+    .dark .tax-confirm-note { color: #9ca3af; }
 </style>
+
+<!-- Modal Konfirmasi Ubah Status PPN -->
+<div
+    x-data="{
+        open: false,
+        index: null,
+        name: '',
+        isTaxable: true,
+        submitting: false,
+        async confirmChange() {
+            if (this.index === null || this.submitting) return;
+            this.submitting = true;
+            try {
+                await $wire.toggleItemTaxable(this.index);
+            } finally {
+                this.submitting = false;
+                this.open = false;
+            }
+        }
+    }"
+    x-on:open-tax-confirm.window="index = $event.detail.index; name = $event.detail.name; isTaxable = $event.detail.isTaxable; submitting = false; open = true;"
+    x-on:keydown.escape.window="if (open && !submitting) open = false"
+>
+    <template x-teleport="body">
+        <div
+            x-show="open"
+            x-cloak
+            style="position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 99999; background-color: rgba(15, 23, 42, 0.55); backdrop-filter: blur(4px);"
+        >
+            <div style="min-height: 100vh; width: 100%; display: flex; align-items: center; justify-content: center; padding: 1rem; box-sizing: border-box;">
+                <div
+                    x-show="open"
+                    x-transition.opacity.duration.150ms
+                    x-on:click.outside="if (!submitting) open = false"
+                    class="tax-confirm-card"
+                    style="width: 100%; max-width: 420px; border-radius: 14px; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.35); overflow: hidden;"
+                >
+                    <div style="padding: 1.25rem 1.25rem 1rem 1.25rem;">
+                        <div style="display: flex; align-items: flex-start; gap: 0.875rem;">
+                            <div style="flex-shrink: 0; width: 40px; height: 40px; border-radius: 10px; display: flex; align-items: center; justify-content: center; background-color: #eff6ff; color: #2563eb; border: 1px solid #bfdbfe;">
+                                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" style="width: 22px; height: 22px;">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M7.5 21 3 16.5m0 0L7.5 12M3 16.5h13.5m0-13.5L21 7.5m0 0L16.5 12M21 7.5H7.5" />
+                                </svg>
+                            </div>
+                            <div style="flex: 1; min-width: 0;">
+                                <h3 style="margin: 0; font-size: 1rem; font-weight: 700; line-height: 1.4;">
+                                    Ubah Status PPN Produk
+                                </h3>
+                                <p class="tax-confirm-subtext" style="margin: 0.25rem 0 0 0; font-size: 0.825rem; line-height: 1.4; word-break: break-word;" x-text="name"></p>
+                            </div>
+                        </div>
+
+                        <div class="tax-confirm-box" style="margin-top: 1rem; padding: 0.75rem; border-radius: 10px; display: flex; align-items: center; justify-content: center; gap: 0.75rem;">
+                            <span
+                                style="font-size: 0.75rem; font-weight: 800; padding: 3px 10px; border-radius: 6px; letter-spacing: 0.03em;"
+                                x-bind:style="isTaxable ? 'background-color: #dcfce7; color: #166534; border: 1px solid #bbf7d0;' : 'background-color: #f1f5f9; color: #475569; border: 1px solid #cbd5e1;'"
+                                x-text="isTaxable ? 'PPN' : 'NonPPN'"
+                            ></span>
+                            <span style="font-size: 0.9rem; font-weight: 700; color: #9ca3af;">→</span>
+                            <span
+                                style="font-size: 0.75rem; font-weight: 800; padding: 3px 10px; border-radius: 6px; letter-spacing: 0.03em;"
+                                x-bind:style="!isTaxable ? 'background-color: #dcfce7; color: #166534; border: 1px solid #bbf7d0;' : 'background-color: #f1f5f9; color: #475569; border: 1px solid #cbd5e1;'"
+                                x-text="!isTaxable ? 'PPN' : 'NonPPN'"
+                            ></span>
+                        </div>
+
+                        <p class="tax-confirm-note" style="margin: 0.75rem 0 0 0; font-size: 0.75rem; line-height: 1.45;">
+                            Hanya status aktif PPN pada master produk &amp; keranjang yang diubah. Harga beli, harga jual, diskon, margin, dan subtotal tidak akan berubah.
+                        </p>
+                    </div>
+
+                    <div class="tax-confirm-footer" style="padding: 0.75rem 1.25rem; display: flex; justify-content: flex-end; gap: 0.5rem;">
+                        <button
+                            type="button"
+                            x-on:click="open = false"
+                            x-bind:disabled="submitting"
+                            class="tax-confirm-cancel"
+                            style="padding: 0.45rem 0.95rem; font-size: 0.825rem; font-weight: 600; border-radius: 8px; cursor: pointer;"
+                        >
+                            Batal
+                        </button>
+                        <button
+                            type="button"
+                            x-on:click="confirmChange()"
+                            x-bind:disabled="submitting"
+                            style="padding: 0.45rem 1rem; font-size: 0.825rem; font-weight: 700; border-radius: 8px; cursor: pointer; border: none; background-color: #059669; color: #ffffff;"
+                        >
+                            <span x-show="!submitting">Ya, Ubah Status</span>
+                            <span x-show="submitting">Menyimpan...</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </template>
+</div>
 </div>
 
 

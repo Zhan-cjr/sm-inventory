@@ -1092,6 +1092,33 @@ class GoodsReceiptPos extends Component
         }
     }
 
+    public function toggleItemTaxable(int $index): void
+    {
+        if ($this->readOnly || !isset($this->cart[$index])) {
+            return;
+        }
+
+        $currentTaxable = (bool) ($this->cart[$index]['is_taxable'] ?? true);
+        $newTaxable = !$currentTaxable;
+
+        if (!empty($this->cart[$index]['product_id'])) {
+            $product = Product::find($this->cart[$index]['product_id']);
+            if ($product) {
+                $product->is_taxable = $newTaxable;
+                $product->save();
+            }
+        }
+
+        $this->cart[$index]['is_taxable'] = $newTaxable;
+
+        $statusLabel = $newTaxable ? 'PPN' : 'Non-PPN';
+        Notification::make()
+            ->title("Status PPN diperbarui ke {$statusLabel}")
+            ->body($this->cart[$index]['name'] ?? '')
+            ->success()
+            ->send();
+    }
+
     public function save()
     {
         if ($this->readOnly) {
