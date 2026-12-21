@@ -147,7 +147,7 @@ class BranchMigrationImportParserService
             $rawCategory = $colCategory !== null ? trim((string) ($row[$colCategory] ?? '')) : null;
             $rawSubCat = $colSubCategory !== null ? trim((string) ($row[$colSubCategory] ?? '')) : null;
 
-            $match = $this->matcher->matchRow($effectiveBarcode, $rawName, $rawCost, $rawPrice, $rawSupplier, $rawCategory, $rawSubCat, $config);
+            $match = $this->matcher->matchRow($effectiveBarcode, $rawName, $rawCost, $rawPrice, $rawSupplier, $rawCategory, $rawSubCat, $config, $rawSku);
 
             $salesEval = $this->salesFilter->evaluateItem(
                 $rawStock, $rawCategory, $rawSku, $effectiveBarcode,
@@ -246,7 +246,8 @@ class BranchMigrationImportParserService
                 $item->raw_supplier,
                 $item->raw_category,
                 $rawSubCat,
-                $config
+                $config,
+                $item->raw_sku ?? null
             );
 
             $salesEval = $this->salesFilter->evaluateItem(

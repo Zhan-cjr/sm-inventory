@@ -118,7 +118,8 @@ class BranchMigrationMatcherService
         ?string $rawSupplier = null,
         ?string $rawCategory = null,
         ?string $rawSubCategory = null,
-        array $config = []
+        array $config = [],
+        ?string $rawSku = null
     ): array {
         $this->ensureCatalogIndexed();
         $cleanBarcode = trim((string) $rawBarcode);
@@ -181,6 +182,12 @@ class BranchMigrationMatcherService
                     $catRes
                 );
             }
+        }
+
+        // 1.5 Fallback: Excel SKU / Kode Barang holds a real barcode when UPC/Barcode did not match
+        $skuFallback = $this->matchBySkuBarcodeFallback($rawSku, $cleanBarcode, $cleanName, $rawPrice, $supRes, $catRes);
+        if ($skuFallback !== null) {
+            return $skuFallback;
         }
 
         // 2. Direct Normalized Name / Order-Independent Token Signature Match
@@ -253,6 +260,61 @@ class BranchMigrationMatcherService
             'suggested_action' => 'CREATE_NEW',
             'notes' => 'Produk baru (tidak ditemukan kemiripan di master global).',
         ];
+    }
+
+    protected function matchBySkuBarcodeFallback(
+        ?string $rawSku,
+        string $cleanBarcode,
+        string $cleanName,
+        float $rawPrice,
+        array $supRes,
+        array $catRes
+    ): ?array {
+        $cleanSku = trim((string) $rawSku);
+        $skuDigits = rtrim($cleanSku, '.');
+        if ($skuDigits === '' || $skuDigits === $cleanBarcode || !ctype_digit($skuDigits)) {
+            return null;
+        }
+        $len = strlen($skuDigits);
+        if ($len < 8 || $len > 14) {
+            return null;
+        }
+
+        $skuMatch = $this->byBarcode[$skuDigits]
+            ?? $this->byBarcode[ltrim($skuDigits, '0')]
+            ?? null;
+        if (!$skuMatch) {
+            return null;
+        }
+
+        $prodClean = $skuMatch->_clean ?? $this->normalizeCleanName((string) $skuMatch->name);
+        similar_text($cleanName, $prodClean, $nameSim);
+        $sameFirstBrand = $this->extractBrandWord($cleanName) !== ''
+            && $this->extractBrandWord($cleanName) === $this->extractBrandWord($prodClean);
+
+        $inputWords = array_values(array_filter(explode(' ', $cleanName), fn ($w) => strlen($w) > 1));
+        $inputBareWords = array_map(fn ($w) => $this->stripUnitSuffix($w), $inputWords);
+        $commonBareCount = count(array_intersect($inputBareWords, $skuMatch->_bare_words ?? []));
+
+        if ($nameSim < 50.0 && !$sameFirstBrand && $commonBareCount < 2) {
+            return null;
+        }
+
+        $gSell = (float) $skuMatch->selling_price;
+        $isUomWarning = ($rawPrice > 0 && $gSell > 0) && (max($rawPrice, $gSell) / min($rawPrice, $gSell) > 2.5);
+        $score = $isUomWarning ? 78.0 : round(max(85.0, min(98.0, $nameSim + 15.0)), 1);
+        $action = $isUomWarning ? 'CREATE_NEW' : 'MERGE_AS_ALIAS';
+        $note = "⚠️ Barcode Excel '{$cleanBarcode}' tidak ditemukan di global, namun Kode Barang/SKU '{$skuDigits}' cocok dengan '{$skuMatch->name}' [SKU: {$skuMatch->sku}] (Harga Global: Rp " . number_format($gSell, 0, ',', '.') . ")." . ($isUomWarning ? " Periksa satuan/harga!" : "");
+
+        return $this->buildGlobalMatchedPayload(
+            $skuMatch,
+            'SIMILARITY',
+            $score,
+            $action,
+            $note,
+            $supRes,
+            $catRes
+        );
     }
 
     protected function buildGlobalMatchedPayload(object $p, string $type, float $score, string $action, string $notes, array $supRes, array $catRes): array
