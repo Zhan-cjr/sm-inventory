@@ -166,11 +166,13 @@ class ProductMergeEditor extends Component
     {
         $this->pickerSourceId = null;
         $this->pickerBranchIds = [];
+        unset($this->pickerSourceProduct);
     }
 
     public function clearPickerTarget(): void
     {
         $this->pickerTargetId = null;
+        unset($this->pickerTargetProduct);
     }
 
     public function getPickerSourceProductProperty(): ?Product
@@ -189,8 +191,8 @@ class ProductMergeEditor extends Component
             return;
         }
 
-        $src = $this->pickerSourceProduct;
-        $dst = $this->pickerTargetProduct;
+        $src = $this->pickerSourceId ? Product::with(['stocks.branch:id,name'])->find($this->pickerSourceId) : null;
+        $dst = $this->pickerTargetId ? Product::with(['stocks.branch:id,name', 'supplier:id,name'])->find($this->pickerTargetId) : null;
         if (!$src || !$dst) {
             Notification::make()->title('Pilih Produk Duplikat dan Produk Global Tujuan dulu')->warning()->send();
             return;
@@ -233,6 +235,7 @@ class ProductMergeEditor extends Component
         $this->pickerBranchIds = [];
         $this->sourceSearch = '';
         $this->targetSearch = '';
+        unset($this->pickerSourceProduct, $this->pickerTargetProduct);
 
         Notification::make()->title('Ditambahkan ke daftar penggabungan')->success()->send();
     }
