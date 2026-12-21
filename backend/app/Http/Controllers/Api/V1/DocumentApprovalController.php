@@ -152,6 +152,7 @@ class DocumentApprovalController extends Controller
 
             $suggestedService = app(\App\Services\SuggestedOrderService::class);
             $insights = $suggestedService->getPoItemInsights($model);
+            $riskSummary = $suggestedService->summarizePoRisk($model, $insights);
 
             return response()->json([
                 'type' => 'Otorisasi PO',
@@ -164,6 +165,7 @@ class DocumentApprovalController extends Controller
                 'notes' => $model->notes,
                 'over_order_reason' => $model->over_order_reason,
                 'approval_notes' => $approval->notes,
+                'risk_summary' => $riskSummary,
                 'items' => $model->items->map(function ($item) use ($insights) {
                     $meta = $insights[$item->product_id] ?? [];
 

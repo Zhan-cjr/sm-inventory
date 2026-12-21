@@ -158,6 +158,48 @@ export function MobileDocReviewModal({
                 )}
               </div>
 
+              {data.type === 'Otorisasi PO' && data.risk_summary && (data.risk_summary.slow_count > 0 || data.risk_summary.over_count > 0) && (() => {
+                const rs = data.risk_summary;
+                const isHighRisk = (rs.slow_percent ?? 0) >= 50;
+                return (
+                  <div
+                    style={{
+                      padding: '0.75rem 0.85rem',
+                      borderRadius: '12px',
+                      background: isHighRisk ? 'rgba(239, 68, 68, 0.12)' : 'rgba(245, 158, 11, 0.12)',
+                      border: isHighRisk ? '1px solid rgba(239, 68, 68, 0.4)' : '1px solid rgba(245, 158, 11, 0.35)',
+                      fontSize: '0.76rem',
+                      lineHeight: 1.45,
+                      color: isHighRisk ? '#fca5a5' : '#fcd34d',
+                    }}
+                  >
+                    <div style={{ fontWeight: 800, fontSize: '0.8rem', marginBottom: '4px', color: isHighRisk ? '#f87171' : '#fbbf24' }}>
+                      {isHighRisk ? '🚨 Peringatan Cash Flow PO' : '⚠️ Analisa Dampak PO'}
+                    </div>
+                    {rs.slow_count > 0 && (
+                      <div>
+                        • Lambat / Belum Laku: <strong>{rs.slow_count}/{rs.total_count} item</strong> ({rs.slow_percent}% — Rp {parseFloat(rs.slow_amount).toLocaleString('id-ID')})
+                      </div>
+                    )}
+                    {rs.over_count > 0 && (
+                      <div>
+                        • Melebihi Saran: <strong>{rs.over_count} item</strong> (+{parseFloat(rs.over_excess_qty || 0).toLocaleString('id-ID')} qty — selisih Rp {parseFloat(rs.over_excess_amount || 0).toLocaleString('id-ID')})
+                      </div>
+                    )}
+                    <div>
+                      • Fast Moving: <strong style={{ color: '#34d399' }}>{rs.healthy_count} item ({rs.healthy_percent}% — Rp {parseFloat(rs.healthy_amount).toLocaleString('id-ID')})</strong>
+                    </div>
+                    <div style={{ marginTop: '4px', opacity: 0.9, fontSize: '0.72rem' }}>
+                      {isHighRisk
+                        ? `💡 ${rs.slow_percent}% nilai PO ini masuk ke barang lambat/belum laku. Dana Rp ${parseFloat(rs.slow_amount).toLocaleString('id-ID')} berisiko tertahan lebih lama di rak.`
+                        : rs.slow_count > 0
+                          ? `💡 Pertimbangkan menunda/mengecilkan item lambat laku agar modal fokus di Fast Moving.`
+                          : `💡 Pastikan kelebihan order (+${parseFloat(rs.over_excess_qty || 0).toLocaleString('id-ID')} qty) sesuai kebutuhan atau minimal kemasan dus.`}
+                    </div>
+                  </div>
+                );
+              })()}
+
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
                 {(data.type === 'Otorisasi Penerimaan Qty Gudang'
                   ? data.items?.filter(item => item.diff > 0)

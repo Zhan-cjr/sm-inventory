@@ -802,7 +802,7 @@
         </table>
     </div>
 
-    @if(!$readOnly && (($riskSummary['over_count'] ?? 0) > 0 || ($riskSummary['slow_count'] ?? 0) > 0))
+    @if(($riskSummary['over_count'] ?? 0) > 0 || ($riskSummary['slow_count'] ?? 0) > 0)
         @php
             $isHighRisk = ($riskSummary['slow_percent'] ?? 0) >= 50;
         @endphp

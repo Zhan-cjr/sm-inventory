@@ -120,6 +120,23 @@ trait HasApprovals
             $safeReason = htmlspecialchars($reasonText, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
             $message .= "\n📝 <b>Catatan / Alasan:</b>\n<i>{$safeReason}</i>\n";
         }
+        if ($modelClass === 'PurchaseOrder') {
+            try {
+                $risk = app(\App\Services\SuggestedOrderService::class)->summarizePoRisk($this);
+                if (($risk['total_count'] ?? 0) > 0 && (($risk['slow_count'] ?? 0) > 0 || ($risk['over_count'] ?? 0) > 0)) {
+                    $message .= "\n📊 <b>Analisa Dampak PO:</b>\n";
+                    if (($risk['slow_count'] ?? 0) > 0) {
+                        $message .= "• Lambat/Belum Laku: <b>{$risk['slow_count']}/{$risk['total_count']} item</b> ({$risk['slow_percent']}% — Rp " . number_format((float)$risk['slow_amount'], 0, ',', '.') . ")\n";
+                    }
+                    if (($risk['over_count'] ?? 0) > 0) {
+                        $message .= "• Melebihi Saran: <b>{$risk['over_count']} item</b> (+" . number_format((float)$risk['over_excess_qty'], 0) . " qty — selisih Rp " . number_format((float)$risk['over_excess_amount'], 0, ',', '.') . ")\n";
+                    }
+                    $message .= "• Fast Moving: <b>{$risk['healthy_count']} item</b> ({$risk['healthy_percent']}% — Rp " . number_format((float)$risk['healthy_amount'], 0, ',', '.') . ")\n";
+                }
+            } catch (\Throwable $e) {
+                // Skip risk summary if unavailable
+            }
+        }
 
         $replyMarkup = null;
         if ($approval) {

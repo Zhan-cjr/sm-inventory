@@ -998,4 +998,80 @@ class SuggestedOrderService
 
         return $insights;
     }
+
+    /**
+     * Summarize PO cash-flow and slow-moving/over-order risk for Buyer & Approver views.
+     *
+     * @return array<string, mixed>
+     */
+    public function summarizePoRisk(\App\Models\PurchaseOrder $po, ?array $insights = null): array
+    {
+        $po->loadMissing(['items']);
+        $insights ??= $this->getPoItemInsights($po);
+
+        $totalCount = 0;
+        $totalAmount = 0.0;
+        $overCount = 0;
+        $overExcessQty = 0.0;
+        $overExcessAmount = 0.0;
+        $slowCount = 0;
+        $slowAmount = 0.0;
+        $deadCount = 0;
+        $deadAmount = 0.0;
+
+        foreach ($po->items as $item) {
+            $qty = (float) ($item->quantity_ordered ?? 0);
+            if ($qty <= 0) {
+                continue;
+            }
+            $totalCount++;
+            $subtotal = (float) ($item->subtotal ?? 0);
+            $totalAmount += $subtotal;
+
+            $qtySaran = (float) ($item->quantity_suggested ?? 0);
+            if ($qty > $qtySaran) {
+                $overCount++;
+                $excess = $qty - $qtySaran;
+                $overExcessQty += $excess;
+                $unitNet = $qty > 0 ? ($subtotal / $qty) : (float) ($item->unit_cost ?? 0);
+                $overExcessAmount += ($excess * $unitNet);
+            }
+
+            $meta = $insights[$item->product_id] ?? [];
+            $isDead = ((float) ($meta['sales_90d'] ?? 0) <= 0) && ((float) ($meta['avg_sales_per_month'] ?? 0) <= 0);
+            $isSlowOrDead = !empty($meta['is_empty_due_to_return'])
+                || !empty($meta['is_slow_moving_alert'])
+                || $isDead;
+
+            if ($isSlowOrDead) {
+                $slowCount++;
+                $slowAmount += $subtotal;
+            }
+            if ($isDead) {
+                $deadCount++;
+                $deadAmount += $subtotal;
+            }
+        }
+
+        $slowPercent = $totalAmount > 0 ? round(($slowAmount / $totalAmount) * 100, 1) : 0.0;
+        $healthyCount = max(0, $totalCount - $slowCount);
+        $healthyAmount = max(0.0, $totalAmount - $slowAmount);
+        $healthyPercent = $totalAmount > 0 ? round(($healthyAmount / $totalAmount) * 100, 1) : 0.0;
+
+        return [
+            'total_count' => $totalCount,
+            'total_amount' => $totalAmount,
+            'over_count' => $overCount,
+            'over_excess_qty' => $overExcessQty,
+            'over_excess_amount' => $overExcessAmount,
+            'slow_count' => $slowCount,
+            'slow_amount' => $slowAmount,
+            'slow_percent' => $slowPercent,
+            'dead_count' => $deadCount,
+            'dead_amount' => $deadAmount,
+            'healthy_count' => $healthyCount,
+            'healthy_amount' => $healthyAmount,
+            'healthy_percent' => $healthyPercent,
+        ];
+    }
 }
