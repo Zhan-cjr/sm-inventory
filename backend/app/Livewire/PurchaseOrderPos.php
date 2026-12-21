@@ -638,14 +638,14 @@ class PurchaseOrderPos extends Component implements HasActions, HasForms
         $presets = self::OVER_ORDER_REASON_PRESETS;
         $summaryReasons = [];
 
-        // Validasi: seluruh produk wajib memiliki alasan yang dipilih
+        // Validasi: seluruh produk wajib memiliki alasan yang diketik manual (minimal 5 karakter)
         foreach ($this->overOrderProducts as $idx => $data) {
-            $code = $data['reason_code'] ?? '';
-            if (empty($code)) {
+            $note = trim((string) ($data['reason_note'] ?? ''));
+            if (mb_strlen($note) < 5) {
                 $productName = $data['name'] ?? 'Barang';
                 Notification::make()
-                    ->title('Alasan Belum Dipilih')
-                    ->body("Mohon pilih kategori alasan untuk produk: {$productName}")
+                    ->title('Alasan Wajib Diisi Manual')
+                    ->body("Mohon ketik alasan yang jelas (minimal 5 karakter) untuk produk: {$productName}")
                     ->danger()
                     ->send();
                 return;
@@ -653,18 +653,17 @@ class PurchaseOrderPos extends Component implements HasActions, HasForms
         }
 
         foreach ($this->overOrderProducts as $idx => $data) {
-            $code = $data['reason_code'];
-            $label = $presets[$code] ?? $code;
-            $note = trim($data['reason_note'] ?? '');
-            
-            $formattedReason = $label;
-            if (!empty($note)) {
-                $formattedReason .= " ({$note})";
+            $code = $data['reason_code'] ?? '';
+            $note = trim((string) ($data['reason_note'] ?? ''));
+
+            $formattedReason = $note;
+            if (!empty($code) && isset($presets[$code]) && in_array($data['auto_detected'] ?? '', ['promo', 'carton'], true)) {
+                $formattedReason = "{$presets[$code]} ({$note})";
             }
 
             if (isset($this->cart[$idx])) {
                 $this->cart[$idx]['over_order_reason'] = $formattedReason;
-                $this->cart[$idx]['reason_code'] = $code;
+                $this->cart[$idx]['reason_code'] = $code ?: 'MANUAL';
                 $this->cart[$idx]['reason_note'] = $note;
                 $summaryReasons[] = "{$this->cart[$idx]['name']}: {$formattedReason}";
             }
@@ -1689,6 +1688,20 @@ class PurchaseOrderPos extends Component implements HasActions, HasForms
             $cartonText = "{$dusCount} Dus (" . ($dusCount * $cartonSize) . " pcs)";
         }
 
+        $targetDays = (int)($stockModel->desired_inventory_days ?? 14);
+        if ((float)$qtySaran <= 0) {
+            $saranReason = 'Stok cukup / sales 0';
+        } elseif ($isOosWithHistory) {
+            $saranReason = "Pasokan macet (90hr: " . (int)$sales90d . " pcs)";
+        } elseif ($avgBln > 0) {
+            $saranReason = "Cover {$targetDays} hr ({$avgBln}/bln) - stok " . (float)$stock;
+            if ($onOrderQty > 0) {
+                $saranReason .= " - PO {$onOrderQty}";
+            }
+        } else {
+            $saranReason = "Setting Max/Min lama (Max: {$maxQty}, Stok: " . (float)$stock . ")";
+        }
+
         return [
             'product_id' => $product->id,
             'sku' => $product->sku,
@@ -1711,6 +1724,7 @@ class PurchaseOrderPos extends Component implements HasActions, HasForms
             'min_qty' => $minQty,
             'max_qty' => $maxQty,
             'qty_saran' => (float)$qtySaran,
+            'saran_reason' => $saranReason,
             'on_order_qty' => $onOrderQty,
             'carton_size' => $cartonSize,
             'carton_text' => $cartonText,
@@ -1728,6 +1742,68 @@ class PurchaseOrderPos extends Component implements HasActions, HasForms
             'sales_180d' => $sales180d,
             'promo_note' => $promoNote,
             'over_order_reason' => null,
+        ];
+    }
+
+    public function getPoRiskSummaryProperty(): array
+    {
+        $totalCount = 0;
+        $totalAmount = 0.0;
+        $overCount = 0;
+        $overAmount = 0.0;
+        $slowCount = 0;
+        $slowAmount = 0.0;
+        $deadCount = 0;
+        $deadAmount = 0.0;
+
+        foreach ($this->cart as $item) {
+            $qty = (float) ($item['qty'] ?? 0);
+            if ($qty <= 0) {
+                continue;
+            }
+            $totalCount++;
+            $subtotal = (float) ($item['subtotal'] ?? 0);
+            $totalAmount += $subtotal;
+
+            $qtySaran = (float) ($item['qty_saran'] ?? 0);
+            if ($qty > $qtySaran) {
+                $overCount++;
+                $overAmount += $subtotal;
+            }
+
+            $isDead = (float) ($item['sales_90d'] ?? 0) <= 0 && (float) ($item['avg_bln'] ?? 0) <= 0;
+            $isSlowOrDead = !empty($item['is_empty_due_to_return'])
+                || !empty($item['is_slow_moving_alert'])
+                || $isDead;
+
+            if ($isSlowOrDead) {
+                $slowCount++;
+                $slowAmount += $subtotal;
+            }
+            if ($isDead) {
+                $deadCount++;
+                $deadAmount += $subtotal;
+            }
+        }
+
+        $slowPercent = $totalAmount > 0 ? round(($slowAmount / $totalAmount) * 100, 1) : 0.0;
+        $healthyCount = max(0, $totalCount - $slowCount);
+        $healthyAmount = max(0.0, $totalAmount - $slowAmount);
+        $healthyPercent = $totalAmount > 0 ? round(($healthyAmount / $totalAmount) * 100, 1) : 0.0;
+
+        return [
+            'total_count' => $totalCount,
+            'total_amount' => $totalAmount,
+            'over_count' => $overCount,
+            'over_amount' => $overAmount,
+            'slow_count' => $slowCount,
+            'slow_amount' => $slowAmount,
+            'slow_percent' => $slowPercent,
+            'dead_count' => $deadCount,
+            'dead_amount' => $deadAmount,
+            'healthy_count' => $healthyCount,
+            'healthy_amount' => $healthyAmount,
+            'healthy_percent' => $healthyPercent,
         ];
     }
 
@@ -2038,7 +2114,8 @@ class PurchaseOrderPos extends Component implements HasActions, HasForms
                 ->when($this->supplier_id, fn($q) => $q->orWhere('id', $this->supplier_id))
                 ->orderBy('name', 'asc')
                 ->get(),
-            'topHistory' => PurchaseOrder::where('status', 'DRAFT')->latest()->limit(10)->get()
+            'topHistory' => PurchaseOrder::where('status', 'DRAFT')->latest()->limit(10)->get(),
+            'riskSummary' => $this->getPoRiskSummaryProperty(),
         ]);
     }
 }

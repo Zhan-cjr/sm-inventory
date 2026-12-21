@@ -686,6 +686,11 @@
                         @if(in_array('qty_saran', $visibleColumns)) 
                             <td class="pos-grid-td" style="text-align: right; font-weight: bold; color: #0284c7; background-color: #f0f9ff; vertical-align: top;">
                                 <div>{{ $item['qty_saran'] }}</div>
+                                @if(!empty($item['saran_reason']))
+                                    <div style="font-size: 0.62rem; font-weight: 500; color: #475569; margin-top: 2px; line-height: 1.25; white-space: normal; max-width: 145px; margin-left: auto;">
+                                        {{ $item['saran_reason'] }}
+                                    </div>
+                                @endif
                                 @if(!empty($item['carton_text']) && (float)($item['qty_saran'] ?? 0) > 0)
                                     <div style="margin-top: 2px;">
                                         <button type="button" 
@@ -708,10 +713,43 @@
                             </td> 
                         @endif
                         @if(in_array('qty', $visibleColumns))
-                        <td class="pos-grid-td" style="padding: 0.25rem;">
-                            <input onfocus="this.select()" type="number" id="qty-{{ $index }}" class="pos-input pos-grid-input" style="text-align: right;" 
+                        @php
+                            $rowQty = (float) ($item['qty'] ?? 0);
+                            $rowSaran = (float) ($item['qty_saran'] ?? 0);
+                            $rowAvgBln = (float) ($item['avg_bln'] ?? 0);
+                            $rowSales90 = (float) ($item['sales_90d'] ?? 0);
+                            $effMonthly = $rowAvgBln > 0 ? $rowAvgBln : ($rowSales90 / 3);
+                            $estDays = ($rowQty > 0 && $effMonthly > 0) ? (int) round(($rowQty / $effMonthly) * 30) : null;
+                        @endphp
+                        <td class="pos-grid-td" style="padding: 0.25rem; vertical-align: top; min-width: 8.5rem;">
+                            <input onfocus="this.select()" type="number" id="qty-{{ $index }}" class="pos-input pos-grid-input" style="text-align: right; {{ $rowQty > $rowSaran ? 'border-color: #f59e0b; background-color: #fffbeb;' : '' }}" 
                                    wire:model.lazy="cart.{{ $index }}.qty"
                                    wire:change="recalculateRow({{ $index }})">
+                            @if($rowQty > 0)
+                                <div style="margin-top: 3px; text-align: right; line-height: 1.3;">
+                                    @if($effMonthly <= 0 && $rowSales90 <= 0)
+                                        <span style="display: inline-block; font-size: 0.62rem; font-weight: 700; padding: 1px 5px; border-radius: 4px; background-color: #fee2e2; color: #991b1b; white-space: nowrap;"
+                                              title="Tidak ada penjualan dalam 90 hari terakhir">
+                                            ⛔ Belum laku 90 hr
+                                        </span>
+                                    @elseif($estDays !== null && $estDays > 60)
+                                        <span style="display: inline-block; font-size: 0.62rem; font-weight: 700; padding: 1px 5px; border-radius: 4px; background-color: #fee2e2; color: #991b1b; white-space: nowrap;"
+                                              title="Estimasi stok ini baru habis dalam {{ $estDays }} hari ({{ round($estDays / 30, 1) }} bulan)">
+                                            ⏳ Habis ~{{ $estDays }} hari ({{ round($estDays / 30, 1) }} bln)
+                                        </span>
+                                    @elseif($estDays !== null)
+                                        <span style="display: inline-block; font-size: 0.62rem; font-weight: 600; color: #059669; white-space: nowrap;"
+                                              title="Estimasi stok habis dalam sekitar {{ $estDays }} hari berdasarkan rata-rata penjualan">
+                                            ⏱️ Habis ~{{ $estDays }} hari
+                                        </span>
+                                    @endif
+                                    @if($rowQty > $rowSaran)
+                                        <div style="font-size: 0.62rem; font-weight: 700; color: #dc2626; white-space: nowrap; margin-top: 1px;">
+                                            Melebihi saran (+{{ $rowQty - $rowSaran }})
+                                        </div>
+                                    @endif
+                                </div>
+                            @endif
                         </td>
                         @endif
                         @if(in_array('unit_cost', $visibleColumns))
@@ -763,6 +801,45 @@
             </tbody>
         </table>
     </div>
+
+    @if(!$readOnly && (($riskSummary['over_count'] ?? 0) > 0 || ($riskSummary['slow_count'] ?? 0) > 0))
+        @php
+            $isHighRisk = ($riskSummary['slow_percent'] ?? 0) >= 50;
+        @endphp
+        <div style="padding: 0.75rem 1rem; background-color: {{ $isHighRisk ? '#fef2f2' : '#fffbeb' }}; border-top: 1.5px solid {{ $isHighRisk ? '#fecaca' : '#fde68a' }}; font-size: 0.8rem; color: {{ $isHighRisk ? '#991b1b' : '#92400e' }};" class="dark:bg-amber-950/30 dark:border-amber-800 dark:text-amber-200">
+            <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1.25rem;">
+                <strong style="font-size: 0.84rem;">
+                    {{ $isHighRisk ? '🚨 Peringatan Cash Flow PO:' : '⚠️ Analisa Dampak PO:' }}
+                </strong>
+                @if(($riskSummary['slow_count'] ?? 0) > 0)
+                    <span>
+                        Modal Lambat Berputar (Slow / Belum Laku):
+                        <strong>{{ $riskSummary['slow_count'] }} dari {{ $riskSummary['total_count'] }} item ({{ $riskSummary['slow_percent'] }}% nilai PO — Rp {{ number_format($riskSummary['slow_amount'], 0, ',', '.') }})</strong>
+                    </span>
+                @endif
+                @if(($riskSummary['dead_count'] ?? 0) > 0)
+                    <span>
+                        Belum Laku 90hr: <strong>{{ $riskSummary['dead_count'] }} item (Rp {{ number_format($riskSummary['dead_amount'], 0, ',', '.') }})</strong>
+                    </span>
+                @endif
+                @if(($riskSummary['over_count'] ?? 0) > 0)
+                    <span>
+                        Melebihi Saran: <strong>{{ $riskSummary['over_count'] }} item (Rp {{ number_format($riskSummary['over_amount'], 0, ',', '.') }})</strong>
+                    </span>
+                @endif
+                <span>
+                    Barang Lancar (Fast Moving): <strong style="color: #047857;">{{ $riskSummary['healthy_count'] ?? 0 }} item ({{ $riskSummary['healthy_percent'] ?? 0 }}% — Rp {{ number_format($riskSummary['healthy_amount'] ?? 0, 0, ',', '.') }})</strong>
+                </span>
+            </div>
+            <div style="margin-top: 0.35rem; font-size: 0.75rem; line-height: 1.4; opacity: 0.92;">
+                @if($isHighRisk)
+                    💡 <strong>Catatan Bisnis:</strong> {{ $riskSummary['slow_percent'] }}% nilai PO ini masuk ke barang lambat/belum laku. Meskipun barang bisa diretur, faktur supplier tetap harus dibayar saat jatuh tempo — dana sebesar <strong>Rp {{ number_format($riskSummary['slow_amount'], 0, ',', '.') }}</strong> berisiko tertahan di rak dan mengurangi modal putar untuk barang yang cepat laku.
+                @else
+                    💡 <strong>Tips Cash Flow:</strong> Pertimbangkan menunda atau mengecilkan qty item lambat/belum laku (Rp {{ number_format($riskSummary['slow_amount'], 0, ',', '.') }}) agar modal toko lebih banyak berputar di barang <em>Fast Moving</em>.
+                @endif
+            </div>
+        </div>
+    @endif
 
     <!-- Footer Summary & Actions -->
     <div style="padding: 1rem; border-top: 1px solid #e5e7eb; display: flex; justify-content: space-between; align-items: center;" class="bg-gray-50 dark:bg-gray-800 dark:border-gray-700">
@@ -980,32 +1057,13 @@
                 <div style="flex: 1 1 0%;">
                     <h3 class="pos-modal-title" style="color: #b45309;" class="dark:text-amber-400">Konfirmasi Alasan Order Melebihi Saran</h3>
                     <p class="pos-modal-body" style="margin-top: 0.25rem;">
-                        Terdapat <strong>{{ count($overOrderProducts) }}</strong> produk yang dipesan melebihi saran order AI. Pilih alasan per item untuk otorisasi Manajer / Supervisor.
+                        Terdapat <strong>{{ count($overOrderProducts) }}</strong> produk yang dipesan melebihi saran order AI. Ketik alasan yang jelas per item (minimal 5 karakter) agar PO dapat disimpan dan diajukan ke Approver.
                     </p>
                 </div>
             </div>
 
-            {{-- Toolbar: Samakan Semua Alasan --}}
-            <div style="margin-top: 0.75rem; background-color: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 0.5rem; padding: 0.65rem 0.85rem; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem;" class="dark:bg-gray-800 dark:border-gray-700">
-                <div style="display: flex; align-items: center; gap: 0.5rem; flex: 1 1 18rem;">
-                    <span style="font-size: 0.8rem; font-weight: 700; color: #475569; white-space: nowrap;" class="dark:text-gray-300">⚡ Samakan Semua:</span>
-                    <select wire:model="bulkReasonCode" class="pos-input" style="font-size: 0.8rem; padding: 0.25rem 0.5rem; flex: 1;">
-                        <option value="">-- Pilih Alasan untuk Disamakan --</option>
-                        @foreach(\App\Livewire\PurchaseOrderPos::OVER_ORDER_REASON_PRESETS as $code => $label)
-                            <option value="{{ $code }}">{{ $label }}</option>
-                        @endforeach
-                    </select>
-                </div>
-                <div style="display: flex; align-items: center; gap: 0.5rem; flex: 1 1 18rem;">
-                    <input type="text" wire:model="bulkReasonNote" class="pos-input" style="font-size: 0.8rem; padding: 0.25rem 0.5rem; flex: 1;" placeholder="Catatan opsional...">
-                    <button type="button" wire:click="applyBulkOverOrderReason" style="background-color: #3b82f6; color: white; padding: 0.3rem 0.75rem; border-radius: 0.375rem; font-size: 0.78rem; font-weight: 600; border: none; cursor: pointer; white-space: nowrap;" class="hover:bg-blue-600 transition-colors">
-                        Terapkan ke Semua
-                    </button>
-                </div>
-            </div>
-
             {{-- List of Over-order items --}}
-            <div style="flex: 1 1 auto; overflow-y: auto; max-height: 52vh; margin-top: 0.75rem; padding-right: 0.25rem; display: flex; flex-direction: column; gap: 0.6rem;">
+            <div style="flex: 1 1 auto; overflow-y: auto; max-height: 56vh; margin-top: 0.75rem; padding-right: 0.25rem; display: flex; flex-direction: column; gap: 0.6rem;">
                 @foreach($overOrderProducts as $idx => $overItem)
                     <div style="background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 0.5rem; padding: 0.75rem; box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05);" class="dark:bg-gray-900 dark:border-gray-700">
                         <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 0.45rem; gap: 0.5rem;">
@@ -1027,9 +1085,9 @@
                                     <span style="font-size: 0.68rem; padding: 2px 6px; border-radius: 4px; background-color: #eff6ff; color: #1d4ed8; font-weight: 700; border: 1px solid #bfdbfe;">
                                         📦 Pembulatan Dus
                                     </span>
-                                @elseif(empty($overItem['reason_code']))
+                                @elseif(mb_strlen(trim($overItem['reason_note'] ?? '')) < 5)
                                     <span style="font-size: 0.68rem; padding: 2px 6px; border-radius: 4px; background-color: #fef2f2; color: #b91c1c; font-weight: 700; border: 1px solid #fecaca;">
-                                        ⚠️ Wajib Pilih Alasan
+                                        ⚠️ Wajib Ketik Alasan
                                     </span>
                                 @endif
                                 @if(!empty($overItem['carton_text']) && ($overItem['auto_detected'] ?? '') !== 'carton')
@@ -1040,26 +1098,17 @@
                             </div>
                         </div>
 
-                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem;">
-                            <div>
-                                <label style="display: block; font-size: 0.7rem; font-weight: 600; color: #64748b; margin-bottom: 2px;" class="dark:text-gray-400">
-                                    Kategori Alasan <span style="color: #ef4444;">*</span>:
-                                </label>
-                                <select wire:model="overOrderProducts.{{ $idx }}.reason_code" 
-                                        class="pos-input" 
-                                        style="width: 100%; font-size: 0.8rem; padding: 0.3rem 0.5rem; {{ empty($overItem['reason_code']) ? 'border: 1.5px solid #ef4444; background-color: #fef2f2;' : '' }}">
-                                    <option value="">-- Wajib Pilih Alasan Melebihi Saran --</option>
-                                    @foreach(\App\Livewire\PurchaseOrderPos::OVER_ORDER_REASON_PRESETS as $code => $label)
-                                        <option value="{{ $code }}">{{ $label }}</option>
-                                    @endforeach
-                                </select>
-                            </div>
-                            <div>
-                                <label style="display: block; font-size: 0.7rem; font-weight: 600; color: #64748b; margin-bottom: 2px;" class="dark:text-gray-400">
-                                    Catatan Penjelasan (Opsional):
-                                </label>
-                                <input type="text" wire:model="overOrderProducts.{{ $idx }}.reason_note" class="pos-input" style="width: 100%; font-size: 0.8rem; padding: 0.3rem 0.5rem;" placeholder="Misal: Beli 5 gratis 1, dus isi 4 pcs, pesanan borongan, dll...">
-                            </div>
+                        <div>
+                            <label style="display: block; font-size: 0.72rem; font-weight: 700; color: #64748b; margin-bottom: 3px;" class="dark:text-gray-400">
+                                Alasan Order Melebihi Saran (Wajib ketik manual, min. 5 karakter) <span style="color: #ef4444;">*</span>
+                            </label>
+                            <input
+                                type="text"
+                                wire:model.live.debounce.200ms="overOrderProducts.{{ $idx }}.reason_note"
+                                class="pos-input"
+                                style="width: 100%; font-size: 0.82rem; padding: 0.4rem 0.6rem; {{ mb_strlen(trim($overItem['reason_note'] ?? '')) < 5 ? 'border: 1.5px solid #ef4444; background-color: #fef2f2;' : '' }}"
+                                placeholder="Contoh: Wajib minimal order 1 dus dari distributor, permintaan konsumen acara, stok promo..."
+                            />
                         </div>
                     </div>
                 @endforeach
