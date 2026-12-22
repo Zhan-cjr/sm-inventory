@@ -55,6 +55,49 @@ export function MobileWarehouseCheck({ user, authToken }) {
   const barcodeInputRef = useRef(null);
   const qtyInputRefs = useRef({});
   const scannerRef = useRef(null);
+  const audioCtxRef = useRef(null);
+
+  const playSound = (type) => {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      if (!audioCtxRef.current) {
+        audioCtxRef.current = new AudioCtx();
+      }
+      const ctx = audioCtxRef.current;
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+
+      const playTone = (freq, startOffset, duration, wave = 'sine', gainVal = 0.22) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = wave;
+        osc.frequency.setValueAtTime(freq, ctx.currentTime + startOffset);
+        gain.gain.setValueAtTime(gainVal, ctx.currentTime + startOffset);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + startOffset + duration);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(ctx.currentTime + startOffset);
+        osc.stop(ctx.currentTime + startOffset + duration);
+      };
+
+      if (type === 'success') {
+        playTone(880, 0, 0.08, 'sine', 0.22);
+        playTone(1320, 0.09, 0.11, 'sine', 0.24);
+      } else if (type === 'warning') {
+        playTone(620, 0, 0.12, 'triangle', 0.28);
+        playTone(420, 0.13, 0.14, 'triangle', 0.28);
+        playTone(620, 0.28, 0.14, 'triangle', 0.28);
+        if (navigator.vibrate) navigator.vibrate([100, 50, 100]);
+      } else if (type === 'error') {
+        playTone(220, 0, 0.22, 'sawtooth', 0.2);
+        if (navigator.vibrate) navigator.vibrate([200]);
+      }
+    } catch {
+      // Ignore audio errors on restricted devices
+    }
+  };
 
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
@@ -260,9 +303,17 @@ export function MobileWarehouseCheck({ user, authToken }) {
     setTimeout(() => barcodeInputRef.current?.focus(), 150);
   };
 
-  const updateItemQty = (productId, nextQty) => {
+  const updateItemQty = (productId, nextQty, playWarningOnOver = true) => {
+    const prevQty = Number(scannedQtys[productId] || 0);
+    const val = nextQty === '' ? '' : Math.max(0, Number(nextQty) || 0);
+    if (playWarningOnOver && val !== '' && activePo) {
+      const matchedItem = (activePo.items || []).find((it) => it.product_id === productId);
+      const poQty = Number(matchedItem?.qty_po || 0);
+      if (val > poQty && prevQty <= poQty) {
+        playSound('warning');
+      }
+    }
     setScannedQtys((prev) => {
-      const val = nextQty === '' ? '' : Math.max(0, Number(nextQty) || 0);
       const updated = { ...prev, [productId]: val };
       if (activePo) saveLocalDraft(activePo.id, updated, notes);
       return updated;
@@ -313,6 +364,7 @@ export function MobileWarehouseCheck({ user, authToken }) {
     });
 
     if (!matched) {
+      playSound('error');
       setAlert({ type: 'error', text: `Barcode/SKU "${rawCode}" tidak ada di PO ${activePo.po_number}.` });
       return;
     }
@@ -321,9 +373,16 @@ export function MobileWarehouseCheck({ user, authToken }) {
     const currentQty = Number(scannedQtys[matched.product_id] || 0);
     const defaultQty = Number(matched.qty_po) > 0 ? Number(matched.qty_po) : 1;
     const nextQty = (!alreadyInList || currentQty <= 0) ? defaultQty : currentQty + 1;
+    const isOverPo = nextQty > Number(matched.qty_po || 0);
 
-    updateItemQty(matched.product_id, nextQty);
-    setAlert({ type: 'success', text: `${matched.name} — Qty: ${nextQty} (Sisa PO: ${matched.qty_po})` });
+    updateItemQty(matched.product_id, nextQty, false);
+    playSound(isOverPo ? 'warning' : 'success');
+    setAlert({
+      type: isOverPo ? 'warning' : 'success',
+      text: isOverPo
+        ? `⚠️ ${matched.name} — Qty (${nextQty}) melebihi Sisa PO (${matched.qty_po})!`
+        : `${matched.name} — Qty: ${nextQty} (Sisa PO: ${matched.qty_po})`,
+    });
 
     setTimeout(() => {
       const input = qtyInputRefs.current[matched.product_id];
