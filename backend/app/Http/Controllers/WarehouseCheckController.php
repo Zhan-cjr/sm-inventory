@@ -35,7 +35,8 @@ class WarehouseCheckController extends Controller
 
         $user = Auth::user();
         $query = PurchaseOrder::where('po_number', $request->po_number)
-            ->whereIn('status', ['approved', 'APPROVED', 'partially_received', 'PARTIALLY_RECEIVED']);
+            ->whereIn('status', ['approved', 'APPROVED', 'partially_received', 'PARTIALLY_RECEIVED'])
+            ->activeForReceiving(30);
 
         if ($user && $user->branch_id) {
             $query->where('branch_id', $user->branch_id);

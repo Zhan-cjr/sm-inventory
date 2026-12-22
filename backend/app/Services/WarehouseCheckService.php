@@ -18,7 +18,8 @@ class WarehouseCheckService
     public function getSyncData(?User $user, ?string $requestedBranchId = null): array
     {
         $poQuery = PurchaseOrder::with(['items.product', 'supplier'])
-            ->whereIn('status', ['approved', 'APPROVED', 'partially_received', 'PARTIALLY_RECEIVED']);
+            ->whereIn('status', ['approved', 'APPROVED', 'partially_received', 'PARTIALLY_RECEIVED'])
+            ->activeForReceiving(30);
 
         $branches = collect();
         $effectiveBranchId = null;

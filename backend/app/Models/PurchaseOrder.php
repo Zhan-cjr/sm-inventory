@@ -176,4 +176,23 @@ public function goodsReceipts(): HasMany
 
         $this->reject($userId, $finalNotes !== '' ? $finalNotes : null);
     }
+
+    /**
+     * Scope POs that are not expired (or within fallbackDays if expired_date is null).
+     */
+    public function scopeActiveForReceiving($query, int $fallbackDays = 30)
+    {
+        $today = now()->toDateString();
+        $cutoff = now()->subDays($fallbackDays)->toDateString();
+
+        return $query->where(function ($q) use ($today, $cutoff) {
+            $q->where(function ($sq) use ($today) {
+                $sq->whereNotNull('expired_date')
+                    ->whereDate('expired_date', '>=', $today);
+            })->orWhere(function ($sq) use ($cutoff) {
+                $sq->whereNull('expired_date')
+                    ->whereDate('po_date', '>=', $cutoff);
+            });
+        });
+    }
 }

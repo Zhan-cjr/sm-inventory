@@ -223,10 +223,7 @@ class GoodsReceiptPos extends Component
               ->whereHas('items', function ($query) {
                   $query->whereColumn('quantity_received', '<', 'quantity_ordered');
               })
-              ->where(function ($sub) {
-                  $sub->whereNull('expired_date')
-                      ->orWhere('expired_date', '>=', now()->toDateString());
-              })
+              ->activeForReceiving(30)
               ->where('supplier_id', $this->supplier_id);
         });
 

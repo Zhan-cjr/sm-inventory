@@ -23,10 +23,7 @@ class GoodsReceiptForm
                         modifyQueryUsing: function (\Illuminate\Database\Eloquent\Builder $query, ?\Illuminate\Database\Eloquent\Model $record) {
                             $query->where(function ($sub) {
                                 $sub->whereIn('status', ['approved', 'APPROVED', 'partially_received', 'PARTIALLY_RECEIVED'])
-                                    ->where(function ($q) {
-                                        $q->whereNull('expired_date')
-                                          ->orWhere('expired_date', '>=', now()->toDateString());
-                                    })
+                                    ->activeForReceiving(30)
                                     ->whereHas('warehouseChecks', function ($qc) {
                                         $qc->whereIn('status', ['approved', 'partially_processed', 'processed']);
                                     });
