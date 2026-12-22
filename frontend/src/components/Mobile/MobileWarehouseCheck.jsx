@@ -49,9 +49,11 @@ export function MobileWarehouseCheck({ user, authToken }) {
   const [barcodeInput, setBarcodeInput] = useState('');
   const [itemSearch, setItemSearch] = useState('');
   const [isCameraOpen, setIsCameraOpen] = useState(false);
+  const [lastScanMethod, setLastScanMethod] = useState('manual');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const barcodeInputRef = useRef(null);
+  const qtyInputRefs = useRef({});
   const scannerRef = useRef(null);
 
   useEffect(() => {
@@ -150,8 +152,8 @@ export function MobileWarehouseCheck({ user, authToken }) {
         );
         scanner.render(
           (decodedText) => {
-            processBarcode(decodedText);
             setIsCameraOpen(false);
+            processBarcode(decodedText, 'camera');
           },
           () => {}
         );
@@ -223,7 +225,10 @@ export function MobileWarehouseCheck({ user, authToken }) {
     if (!po) return;
     const initialQtys = {};
     (po.items || []).forEach((it) => {
-      initialQtys[it.product_id] = Number(it.qty_scanned || 0);
+      const q = Number(it.qty_scanned || 0);
+      if (q > 0) {
+        initialQtys[it.product_id] = q;
+      }
     });
     let initialNotes = po.target_check_notes || '';
 
@@ -233,7 +238,10 @@ export function MobileWarehouseCheck({ user, authToken }) {
         const parsed = JSON.parse(rawDraft);
         if (parsed?.qtys) {
           Object.keys(parsed.qtys).forEach((pid) => {
-            initialQtys[pid] = Number(parsed.qtys[pid] || 0);
+            const q = Number(parsed.qtys[pid] || 0);
+            if (q > 0) {
+              initialQtys[pid] = q;
+            }
           });
         }
         if (typeof parsed?.notes === 'string') {
@@ -246,24 +254,50 @@ export function MobileWarehouseCheck({ user, authToken }) {
     setNotes(initialNotes);
     setItemSearch('');
     setBarcodeInput('');
+    setLastScanMethod('manual');
     setAlert(null);
     setActivePo(po);
     setTimeout(() => barcodeInputRef.current?.focus(), 150);
   };
 
   const updateItemQty = (productId, nextQty) => {
-    const safeQty = Math.max(0, Number(nextQty) || 0);
     setScannedQtys((prev) => {
-      const updated = { ...prev, [productId]: safeQty };
+      const val = nextQty === '' ? '' : Math.max(0, Number(nextQty) || 0);
+      const updated = { ...prev, [productId]: val };
       if (activePo) saveLocalDraft(activePo.id, updated, notes);
       return updated;
     });
   };
 
-  const processBarcode = (rawCode) => {
+  const removeScannedItem = (productId) => {
+    setScannedQtys((prev) => {
+      const updated = { ...prev };
+      delete updated[productId];
+      if (activePo) saveLocalDraft(activePo.id, updated, notes);
+      return updated;
+    });
+  };
+
+  const handleQtyEnter = (productId) => {
+    if (scannedQtys[productId] === '' || scannedQtys[productId] === undefined) {
+      updateItemQty(productId, 0);
+    }
+    if (lastScanMethod === 'camera') {
+      setIsCameraOpen(true);
+    } else {
+      setTimeout(() => {
+        barcodeInputRef.current?.focus();
+        barcodeInputRef.current?.select();
+      }, 60);
+    }
+  };
+
+  const processBarcode = (rawCode, method = 'manual') => {
     if (!activePo) return;
     const code = String(rawCode || '').trim().toLowerCase();
     if (!code) return;
+
+    setLastScanMethod(method);
 
     const matched = (activePo.items || []).find((it) => {
       if (String(it.barcode || '').trim().toLowerCase() === code) return true;
@@ -279,9 +313,21 @@ export function MobileWarehouseCheck({ user, authToken }) {
       return;
     }
 
-    const nextQty = Number(scannedQtys[matched.product_id] || 0) + 1;
+    const alreadyInList = Object.prototype.hasOwnProperty.call(scannedQtys, matched.product_id);
+    const currentQty = Number(scannedQtys[matched.product_id] || 0);
+    const defaultQty = Number(matched.qty_po) > 0 ? Number(matched.qty_po) : 1;
+    const nextQty = (!alreadyInList || currentQty <= 0) ? defaultQty : currentQty + 1;
+
     updateItemQty(matched.product_id, nextQty);
-    setAlert({ type: 'success', text: `+1 ${matched.name} (Total scan: ${nextQty} / PO: ${matched.qty_po})` });
+    setAlert({ type: 'success', text: `${matched.name} — Qty: ${nextQty} (Sisa PO: ${matched.qty_po})` });
+
+    setTimeout(() => {
+      const input = qtyInputRefs.current[matched.product_id];
+      if (input) {
+        input.focus();
+        input.select();
+      }
+    }, method === 'camera' ? 220 : 80);
   };
 
   const handleSubmit = async () => {
@@ -295,8 +341,13 @@ export function MobileWarehouseCheck({ user, authToken }) {
       return;
     }
 
-    const hasAnyQty = Object.values(scannedQtys).some((q) => Number(q) > 0);
-    if (!hasAnyQty) {
+    const cleanScanned = {};
+    Object.entries(scannedQtys).forEach(([pid, q]) => {
+      const num = Number(q || 0);
+      if (num > 0) cleanScanned[pid] = num;
+    });
+
+    if (Object.keys(cleanScanned).length === 0) {
       setAlert({ type: 'error', text: 'Belum ada barang yang di-scan (qty > 0).' });
       return;
     }
@@ -312,7 +363,7 @@ export function MobileWarehouseCheck({ user, authToken }) {
           Authorization: `Bearer ${authToken}`,
         },
         body: JSON.stringify({
-          scanned_items: scannedQtys,
+          scanned_items: cleanScanned,
           check_id: activePo.target_check_id || null,
           notes,
         }),
@@ -350,7 +401,7 @@ export function MobileWarehouseCheck({ user, authToken }) {
   // RENDER: ACTIVE SCAN SCREEN
   if (activePo) {
     const items = activePo.items || [];
-    const scannedItemsOnly = items.filter((it) => Number(scannedQtys[it.product_id] || 0) > 0);
+    const scannedItemsOnly = items.filter((it) => Object.prototype.hasOwnProperty.call(scannedQtys, it.product_id));
     const filteredItems = scannedItemsOnly.filter((it) => {
       const q = itemSearch.trim().toLowerCase();
       if (!q) return true;
@@ -405,7 +456,7 @@ export function MobileWarehouseCheck({ user, authToken }) {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              processBarcode(barcodeInput);
+              processBarcode(barcodeInput, 'manual');
               setBarcodeInput('');
             }}
             style={{ display: 'flex', gap: 8, marginTop: 12 }}
@@ -451,7 +502,7 @@ export function MobileWarehouseCheck({ user, authToken }) {
           </div>
         )}
 
-        {completedCount > 0 && (
+        {scannedItemsOnly.length > 0 && (
           <div style={{ marginBottom: 10 }}>
             <input
               type="text"
@@ -464,12 +515,13 @@ export function MobileWarehouseCheck({ user, authToken }) {
         )}
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 14 }}>
-          {completedCount === 0 ? (
+          {scannedItemsOnly.length === 0 ? (
             <div className="mobile-card" style={{ textAlign: 'center', padding: '1.5rem 1rem', color: 'var(--text-muted)', fontSize: '0.84rem' }}>
               Belum ada barang yang di-scan. Silakan scan barcode fisik barang atau gunakan kamera di atas untuk memunculkan item.
             </div>
           ) : filteredItems.map((it) => {
-            const qty = Number(scannedQtys[it.product_id] || 0);
+            const rawVal = scannedQtys[it.product_id] ?? '';
+            const qty = rawVal === '' ? 0 : Number(rawVal || 0);
             const isOver = qty > Number(it.qty_po || 0);
             const isMatch = qty > 0 && qty === Number(it.qty_po || 0);
             return (
@@ -497,10 +549,19 @@ export function MobileWarehouseCheck({ user, authToken }) {
                       <Minus size={14} />
                     </button>
                     <input
+                      ref={(el) => { qtyInputRefs.current[it.product_id] = el; }}
                       type="number"
                       min="0"
-                      value={qty}
+                      enterKeyHint="done"
+                      value={rawVal}
+                      onFocus={(e) => e.target.select()}
                       onChange={(e) => updateItemQty(it.product_id, e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleQtyEnter(it.product_id);
+                        }
+                      }}
                       style={{ width: 54, textAlign: 'center', padding: '5px 4px', borderRadius: 8, border: '1px solid var(--border-light)', background: 'var(--bg-main)', color: isOver ? '#f59e0b' : 'var(--text-main)', fontWeight: 800, fontSize: '0.9rem' }}
                     />
                     <button
@@ -509,6 +570,14 @@ export function MobileWarehouseCheck({ user, authToken }) {
                       style={{ width: 30, height: 30, borderRadius: 8, border: 'none', background: '#10b981', color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
                     >
                       <Plus size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removeScannedItem(it.product_id)}
+                      title="Hapus dari daftar"
+                      style={{ width: 26, height: 30, borderRadius: 8, border: 'none', background: 'rgba(239,68,68,0.12)', color: '#ef4444', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                    >
+                      <X size={14} />
                     </button>
                   </div>
                 </div>
