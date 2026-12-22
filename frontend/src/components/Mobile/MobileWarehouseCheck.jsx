@@ -282,13 +282,17 @@ export function MobileWarehouseCheck({ user, authToken }) {
     if (scannedQtys[productId] === '' || scannedQtys[productId] === undefined) {
       updateItemQty(productId, 0);
     }
+    const activeEl = qtyInputRefs.current[productId];
+    if (activeEl) {
+      activeEl.blur();
+    }
     if (lastScanMethod === 'camera') {
       setIsCameraOpen(true);
     } else {
       setTimeout(() => {
         barcodeInputRef.current?.focus();
         barcodeInputRef.current?.select();
-      }, 60);
+      }, 100);
     }
   };
 
@@ -548,22 +552,31 @@ export function MobileWarehouseCheck({ user, authToken }) {
                     >
                       <Minus size={14} />
                     </button>
-                    <input
-                      ref={(el) => { qtyInputRefs.current[it.product_id] = el; }}
-                      type="number"
-                      min="0"
-                      enterKeyHint="done"
-                      value={rawVal}
-                      onFocus={(e) => e.target.select()}
-                      onChange={(e) => updateItemQty(it.product_id, e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          handleQtyEnter(it.product_id);
-                        }
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        handleQtyEnter(it.product_id);
                       }}
-                      style={{ width: 54, textAlign: 'center', padding: '5px 4px', borderRadius: 8, border: '1px solid var(--border-light)', background: 'var(--bg-main)', color: isOver ? '#f59e0b' : 'var(--text-main)', fontWeight: 800, fontSize: '0.9rem' }}
-                    />
+                      style={{ margin: 0 }}
+                    >
+                      <input
+                        ref={(el) => { qtyInputRefs.current[it.product_id] = el; }}
+                        type="number"
+                        inputMode="numeric"
+                        min="0"
+                        enterKeyHint="go"
+                        value={rawVal}
+                        onFocus={(e) => e.target.select()}
+                        onChange={(e) => updateItemQty(it.product_id, e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.keyCode === 13) {
+                            e.preventDefault();
+                            handleQtyEnter(it.product_id);
+                          }
+                        }}
+                        style={{ width: 54, textAlign: 'center', padding: '5px 4px', borderRadius: 8, border: '1px solid var(--border-light)', background: 'var(--bg-main)', color: isOver ? '#f59e0b' : 'var(--text-main)', fontWeight: 800, fontSize: '0.9rem' }}
+                      />
+                    </form>
                     <button
                       type="button"
                       onClick={() => updateItemQty(it.product_id, qty + 1)}
