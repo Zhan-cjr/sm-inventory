@@ -7,7 +7,6 @@ use App\Models\EcommerceOrder;
 use App\Models\GoodsReceipt;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseReturn;
-use App\Models\StockAdjustment;
 use App\Models\Transaction;
 use App\Models\User;
 use Carbon\Carbon;
@@ -153,13 +152,7 @@ class SendDailyReport extends Command
             $prCount = (clone $prQuery)->count();
             $prAmount = (float) (clone $prQuery)->sum('total_amount');
 
-            $adjQuery = StockAdjustment::where('branch_id', $branch->id)
-                ->whereDate('adjustment_date', $targetDate)
-                ->whereIn('status', ['approved', 'APPROVED', 'completed', 'COMPLETED']);
-            $adjCount = (clone $adjQuery)->count();
-            $adjValue = (float) (clone $adjQuery)->sum('total_value');
-
-            $hasActivity = ($totalTransactions + $salesReturnCount + $voidCount + $grCount + $poCreatedCount + $prCount + $adjCount) > 0;
+            $hasActivity = ($totalTransactions + $salesReturnCount + $voidCount + $grCount + $poCreatedCount + $prCount) > 0;
             if (!$hasActivity) {
                 continue;
             }
@@ -226,15 +219,9 @@ class SendDailyReport extends Command
             }
 
             // Kontrol & Kesimpulan
-            if ($voidCount > 0 || $adjCount > 0) {
+            if ($voidCount > 0) {
                 $block .= "⚠️ <b>Kontrol</b>\n";
-                if ($voidCount > 0) {
-                    $block .= "  • Void Kasir: {$voidCount} Trx (Rp " . number_format($voidAmount, 0, ',', '.') . ")\n";
-                }
-                if ($adjCount > 0) {
-                    $adjSign = $adjValue >= 0 ? '+' : '-';
-                    $block .= "  • Koreksi Stok: {$adjCount} Dok ({$adjSign}Rp " . number_format(abs($adjValue), 0, ',', '.') . ")\n";
-                }
+                $block .= "  • Void Kasir: {$voidCount} Trx (Rp " . number_format($voidAmount, 0, ',', '.') . ")\n";
             }
 
             $insight = $this->buildBranchInsight($totalSales, $prevTotalSales, $grAmount, $poPendingCount);
