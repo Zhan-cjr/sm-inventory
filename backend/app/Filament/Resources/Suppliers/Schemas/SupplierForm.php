@@ -61,10 +61,10 @@ class SupplierForm
                     ->default(0)
                     ->helperText('0 = Cash/COD. Di atas 0 = Tempo (Kredit)'),
                 TextInput::make('default_po_expired_days')
-                    ->label('Expired PO Default (Hari)')
+                    ->label('Expired PO Default (Hari Kerja)')
                     ->numeric()
                     ->default(0)
-                    ->helperText('0 = Tidak ada expired. Di atas 0 = Otomatis set expired PO berdasarkan Approval Date + jumlah hari ini.'),
+                    ->helperText('0 = Tidak ada expired khusus. Di atas 0 = Dihitung berdasarkan hari kerja (Sabtu, Minggu & Hari Libur Nasional tidak dihitung) sejak tanggal approval / PO.'),
                 TextInput::make('default_inventory_days')
                     ->label('Target Inventori / Siklus Kunjungan Default (Hari)')
                     ->required()

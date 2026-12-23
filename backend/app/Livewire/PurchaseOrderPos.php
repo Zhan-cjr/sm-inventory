@@ -260,7 +260,7 @@ class PurchaseOrderPos extends Component implements HasActions, HasForms
         
         $supplier = Supplier::find($value);
         if ($supplier && $this->po_date && $supplier->default_po_expired_days > 0) {
-            $this->expired_date = \Carbon\Carbon::parse($this->po_date)->addDays($supplier->default_po_expired_days)->format('Y-m-d');
+            $this->expired_date = \App\Services\BusinessDayService::addBusinessDays($this->po_date, (int) $supplier->default_po_expired_days)->format('Y-m-d');
         } else {
             $this->expired_date = null;
         }
@@ -276,7 +276,7 @@ class PurchaseOrderPos extends Component implements HasActions, HasForms
         if ($this->supplier_id && $value) {
             $supplier = Supplier::find($this->supplier_id);
             if ($supplier && $supplier->default_po_expired_days > 0) {
-                $this->expired_date = \Carbon\Carbon::parse($value)->addDays($supplier->default_po_expired_days)->format('Y-m-d');
+                $this->expired_date = \App\Services\BusinessDayService::addBusinessDays($value, (int) $supplier->default_po_expired_days)->format('Y-m-d');
             }
         }
     }

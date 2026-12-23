@@ -48,8 +48,7 @@ class PurchaseOrderForm
                         if ($state) {
                             $supplier = \App\Models\Supplier::find($state);
                             if ($supplier && $get('po_date') && $supplier->default_po_expired_days > 0) {
-                                $poDate = \Carbon\Carbon::parse($get('po_date'));
-                                $set('expired_date', $poDate->addDays($supplier->default_po_expired_days)->format('Y-m-d'));
+                                $set('expired_date', \App\Services\BusinessDayService::addBusinessDays($get('po_date'), (int) $supplier->default_po_expired_days)->format('Y-m-d'));
                             }
                         }
                     }),
@@ -76,8 +75,7 @@ class PurchaseOrderForm
                         if ($supplierId && $state) {
                             $supplier = \App\Models\Supplier::find($supplierId);
                             if ($supplier && $supplier->default_po_expired_days > 0) {
-                                $poDate = \Carbon\Carbon::parse($state);
-                                $set('expired_date', $poDate->addDays($supplier->default_po_expired_days)->format('Y-m-d'));
+                                $set('expired_date', \App\Services\BusinessDayService::addBusinessDays($state, (int) $supplier->default_po_expired_days)->format('Y-m-d'));
                             }
                         }
                     }),

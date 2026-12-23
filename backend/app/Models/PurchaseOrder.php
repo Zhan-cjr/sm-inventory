@@ -42,7 +42,7 @@ class PurchaseOrder extends Model
         static::saving(function ($po) {
             if ($po->isDirty('expired_date') || $po->isDirty('po_date')) {
                 if ($po->expired_date && $po->po_date) {
-                    $po->po_expired_days = $po->po_date->diffInDays($po->expired_date, false);
+                    $po->po_expired_days = \App\Services\BusinessDayService::countBusinessDays($po->po_date, $po->expired_date);
                 }
             }
         });
@@ -52,7 +52,7 @@ class PurchaseOrder extends Model
     {
         if ($this->po_expired_days > 0) {
             $this->update([
-                'expired_date' => now()->addDays($this->po_expired_days)->format('Y-m-d')
+                'expired_date' => \App\Services\BusinessDayService::addBusinessDays(now(), (int) $this->po_expired_days)->format('Y-m-d')
             ]);
         }
     }

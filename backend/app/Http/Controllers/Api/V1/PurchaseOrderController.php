@@ -116,7 +116,7 @@ class PurchaseOrderController extends Controller
                 $supplier = \App\Models\Supplier::find($supplierId);
                 $expiredDate = null;
                 if ($supplier && $supplier->default_po_expired_days > 0) {
-                    $expiredDate = now()->addDays($supplier->default_po_expired_days)->format('Y-m-d');
+                    $expiredDate = \App\Services\BusinessDayService::addBusinessDays(now(), (int) $supplier->default_po_expired_days)->format('Y-m-d');
                 }
 
                 $po = PurchaseOrder::create([
