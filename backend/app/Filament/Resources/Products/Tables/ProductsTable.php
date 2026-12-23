@@ -43,11 +43,25 @@ class ProductsTable
                         },
                         'stocks.racks',
                     ]);
-                    $query->withSum(['stocks' => function ($q) use ($branchId) {
+                    $query->withSum(['stocks as stocks_sum_quantity_on_hand' => function ($q) use ($branchId) {
                         $q->where('branch_id', $branchId);
                     }], 'quantity_on_hand');
+                    $query->withSum(['stocks as stocks_sum_quantity_damaged' => function ($q) use ($branchId) {
+                        $q->where('branch_id', $branchId);
+                    }], 'quantity_damaged');
+                    $query->withSum(['stocks as stocks_sum_salable_quantity' => function ($q) use ($branchId) {
+                        $q->where('branch_id', $branchId);
+                    }], \Illuminate\Support\Facades\DB::raw('CASE WHEN COALESCE(quantity_on_hand, 0) - COALESCE(quantity_damaged, 0) > 0 THEN COALESCE(quantity_on_hand, 0) - COALESCE(quantity_damaged, 0) ELSE 0 END'));
+                    $query->withMax(['stocks as branch_cost_price_tax' => function ($q) use ($branchId) {
+                        $q->where('branch_id', $branchId);
+                    }], 'cost_price_tax');
+                    $query->withMax(['stocks as branch_selling_price' => function ($q) use ($branchId) {
+                        $q->where('branch_id', $branchId);
+                    }], 'selling_price');
                 } else {
-                    $query->withSum('stocks', 'quantity_on_hand');
+                    $query->withSum('stocks as stocks_sum_quantity_on_hand', 'quantity_on_hand');
+                    $query->withSum('stocks as stocks_sum_quantity_damaged', 'quantity_damaged');
+                    $query->withSum('stocks as stocks_sum_salable_quantity', \Illuminate\Support\Facades\DB::raw('CASE WHEN COALESCE(quantity_on_hand, 0) - COALESCE(quantity_damaged, 0) > 0 THEN COALESCE(quantity_on_hand, 0) - COALESCE(quantity_damaged, 0) ELSE 0 END'));
                 }
                 
                 // Smart Search: Prioritize Exact Match for Barcode / SKU, Fallback to Meilisearch & SQL
@@ -117,25 +131,82 @@ class ProductsTable
                     ->sortable(),
                 TextColumn::make('cost_price_tax')
                     ->label('Harga Beli (+PPN)')
+                    ->getStateUsing(function (\App\Models\Product $record, \Filament\Tables\Contracts\HasTable $livewire) {
+                        $branchId = static::resolveActiveBranchId($livewire);
+                        if ($branchId) {
+                            $branchStock = $record->relationLoaded('stocks')
+                                ? $record->stocks->firstWhere('branch_id', $branchId)
+                                : $record->stocks()->where('branch_id', $branchId)->first();
+                            if ($branchStock && $branchStock->cost_price_tax !== null) {
+                                return (float) $branchStock->cost_price_tax;
+                            }
+                        }
+                        return (float) ($record->cost_price_tax ?? 0);
+                    })
                     ->money('IDR')
-                    ->sortable()
+                    ->sortable(query: function (\Illuminate\Database\Eloquent\Builder $query, string $direction, \Filament\Tables\Contracts\HasTable $livewire) {
+                        $branchId = static::resolveActiveBranchId($livewire);
+                        if ($branchId) {
+                            return $query->orderByRaw('COALESCE(branch_cost_price_tax, products.cost_price_tax, 0) ' . ($direction === 'desc' ? 'DESC' : 'ASC'));
+                        }
+                        return $query->orderBy('products.cost_price_tax', $direction);
+                    })
                     ->toggleable(),
                 TextColumn::make('selling_price')
                     ->label('Harga Jual')
+                    ->getStateUsing(function (\App\Models\Product $record, \Filament\Tables\Contracts\HasTable $livewire) {
+                        $branchId = static::resolveActiveBranchId($livewire);
+                        if ($branchId) {
+                            $branchStock = $record->relationLoaded('stocks')
+                                ? $record->stocks->firstWhere('branch_id', $branchId)
+                                : $record->stocks()->where('branch_id', $branchId)->first();
+                            if ($branchStock && $branchStock->selling_price !== null) {
+                                return (float) $branchStock->selling_price;
+                            }
+                        }
+                        return (float) ($record->selling_price ?? 0);
+                    })
                     ->money('IDR')
-                    ->sortable(),
-                TextColumn::make('stocks_sum_quantity_on_hand')
+                    ->sortable(query: function (\Illuminate\Database\Eloquent\Builder $query, string $direction, \Filament\Tables\Contracts\HasTable $livewire) {
+                        $branchId = static::resolveActiveBranchId($livewire);
+                        if ($branchId) {
+                            return $query->orderByRaw('COALESCE(branch_selling_price, products.selling_price, 0) ' . ($direction === 'desc' ? 'DESC' : 'ASC'));
+                        }
+                        return $query->orderBy('products.selling_price', $direction);
+                    }),
+                TextColumn::make('stocks_sum_salable_quantity')
                     ->label('Stok')
+                    ->html()
                     ->formatStateUsing(function ($state, \App\Models\Product $record) {
                         if ($record->product_type === 'digital') {
-                            return 'Digital';
+                            return '<span style="display: inline-block; padding: 2px 8px; border-radius: 9999px; font-size: 11px; font-weight: 600; background-color: #e0f2fe; color: #0369a1; border: 1px solid #bae6fd;">Digital</span>';
                         }
-                        return (float) $state;
+                        $salable = (float) ($state ?? 0);
+                        $bs = (float) ($record->stocks_sum_quantity_damaged ?? 0);
+                        $salableFormatted = rtrim(rtrim(number_format($salable, 2, '.', ''), '0'), '.');
+                        if ($salableFormatted === '') {
+                            $salableFormatted = '0';
+                        }
+                        $html = '<div style="line-height: 1.3;">'
+                            . '<div style="font-weight: 600;">' . e($salableFormatted) . '</div>';
+                        if ($bs > 0) {
+                            $bsFormatted = rtrim(rtrim(number_format($bs, 2, '.', ''), '0'), '.');
+                            $html .= '<div style="margin-top: 3px;">'
+                                . '<span style="display: inline-block; padding: 1px 7px; border-radius: 9999px; font-size: 11px; font-weight: 600; background-color: #fee2e2; color: #b91c1c; border: 1px solid #fecaca;">BS: ' . e($bsFormatted) . '</span>'
+                                . '</div>';
+                        }
+                        $html .= '</div>';
+                        return $html;
                     })
-                    ->badge(fn (\App\Models\Product $record) => $record->product_type === 'digital')
-                    ->color(fn (\App\Models\Product $record) => $record->product_type === 'digital' ? 'info' : null)
                     ->sortable()
-                    ->summarize(\Filament\Tables\Columns\Summarizers\Sum::make()),
+                    ->summarize(\Filament\Tables\Columns\Summarizers\Sum::make()->label('Total Layak')),
+                TextColumn::make('stocks_sum_quantity_damaged')
+                    ->label('Stok BS')
+                    ->formatStateUsing(fn ($state, \App\Models\Product $record) => $record->product_type === 'digital' ? '-' : (float) ($state ?? 0))
+                    ->color(fn ($state) => (float) $state > 0 ? 'danger' : 'gray')
+                    ->sortable()
+                    ->summarize(\Filament\Tables\Columns\Summarizers\Sum::make()->label('Total BS'))
+                    ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('stocks.racks.rack_code')
                     ->label('No Rak')
                     ->badge()
@@ -325,6 +396,27 @@ class ProductsTable
                     ->label('Cabang')
                     ->relationship('stocks.branch', 'name')
                     ->hidden(fn () => auth()->user()?->branch_id !== null),
+                \Filament\Tables\Filters\TernaryFilter::make('has_bad_stock')
+                    ->label('Stok BS')
+                    ->placeholder('Semua Produk')
+                    ->trueLabel('Memiliki Stok BS (> 0)')
+                    ->falseLabel('Tanpa Stok BS')
+                    ->queries(
+                        true: fn (\Illuminate\Database\Eloquent\Builder $query, \Filament\Tables\Contracts\HasTable $livewire) => $query->whereHas('stocks', function ($sq) use ($livewire) {
+                            $branchId = static::resolveActiveBranchId($livewire);
+                            if ($branchId) {
+                                $sq->where('branch_id', $branchId);
+                            }
+                            $sq->where('quantity_damaged', '>', 0);
+                        }),
+                        false: fn (\Illuminate\Database\Eloquent\Builder $query, \Filament\Tables\Contracts\HasTable $livewire) => $query->whereDoesntHave('stocks', function ($sq) use ($livewire) {
+                            $branchId = static::resolveActiveBranchId($livewire);
+                            if ($branchId) {
+                                $sq->where('branch_id', $branchId);
+                            }
+                            $sq->where('quantity_damaged', '>', 0);
+                        }),
+                    ),
                 \Filament\Tables\Filters\TernaryFilter::make('is_active')
                     ->label('Status Produk')
                     ->placeholder('Semua Produk')
