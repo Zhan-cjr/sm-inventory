@@ -8,6 +8,10 @@
                 $orgName = \App\Models\Organization::first()->name ?? 'NAMA ORGANISASI';
                 $branchName = $doc->branch ? $doc->branch->name : 'Pusat / Global';
                 $branchAddress = $doc->branch ? $doc->branch->address : (\App\Models\Organization::first()->address ?? '');
+                $effectiveExpiredDate = $doc->expired_date
+                    ? \Carbon\Carbon::parse($doc->expired_date)
+                    : ($doc->po_date ? \Carbon\Carbon::parse($doc->po_date)->addDays(30) : null);
+                $formattedExpiredDate = $effectiveExpiredDate ? $effectiveExpiredDate->format('d-m-Y') : null;
             @endphp
             <h2>{{ $orgName }}</h2>
             <p>{{ $branchName }}<br>{{ $branchAddress }}</p>
@@ -33,11 +37,14 @@
                 <td class="separator">:</td>
                 <td>{{ strtoupper($doc->status) }}</td>
             </tr>
-            @if($doc->expected_delivery_date)
+            @if($doc->expected_delivery_date || $formattedExpiredDate)
             <tr>
                 <td class="label">Tgl Pengiriman Est.</td>
                 <td class="separator">:</td>
-                <td colspan="4">{{ \Carbon\Carbon::parse($doc->expected_delivery_date)->format('d-m-Y') }}</td>
+                <td>{{ $doc->expected_delivery_date ? \Carbon\Carbon::parse($doc->expected_delivery_date)->format('d-m-Y') : '-' }}</td>
+                <td class="label" style="text-align: right;">Berlaku s/d (Expired)</td>
+                <td class="separator">:</td>
+                <td><strong>{{ $formattedExpiredDate ?? '-' }}</strong></td>
             </tr>
             @endif
         </table>
@@ -96,6 +103,9 @@
 
         <div style="clear: both; margin-top: 20px;">
             <p><strong>Catatan:</strong><br>{{ $doc->notes ?: '-' }}</p>
+            <div style="margin-top: 10px; padding: 8px 10px; border: 1px solid #333; background-color: #f9fafb; font-size: 9pt; line-height: 1.4;">
+                <strong>Perhatian:</strong> Mohon pastikan pengiriman barang dilakukan <strong>sebelum / tidak melewati tanggal expired PO{{ $formattedExpiredDate ? ' (' . $formattedExpiredDate . ')' : '' }}</strong>. Jika sudah melewati tanggal tersebut, penerimaan tidak dapat diproses dan <strong>silakan menghubungi Buyer Toko untuk pembaruan PO</strong>.
+            </div>
         </div>
 
         <table class="signature-table">
