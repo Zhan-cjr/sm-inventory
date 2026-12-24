@@ -78,33 +78,54 @@ class ProductsTable
                         // Jika barcode/SKU cocok 100%, hanya tampilkan produk yang cocok eksak
                         $query->whereIn('products.id', $exactMatches);
                     } else {
-                        // 2. Jika bukan exact match, lakukan pencarian substring (LIKE %...%)
-                        // Mendukung pencarian digit awal, tengah, maupun digit akhir barcode/SKU persis seperti di kasir
-                        $escapedSearch = str_replace(['%', '_'], ['\\%', '\\_'], $search);
-                        $query->where(function ($q) use ($escapedSearch, $branchId) {
-                            $q->where('products.barcode', 'like', "%{$escapedSearch}%")
-                              ->orWhere('products.sku', 'like', "%{$escapedSearch}%")
-                              ->orWhere('products.name', 'like', "%{$escapedSearch}%")
-                              ->orWhere('products.metadata', 'like', "%{$escapedSearch}%");
+                        // 2. Jika bukan exact match, pecah kata kunci per spasi (AND antar kata)
+                        // Mendukung pencarian multi-kata acak sekaligus pencarian substring barcode/SKU/rak
+                        $tokens = array_slice(
+                            array_values(array_unique(preg_split('/\s+/', $search, -1, PREG_SPLIT_NO_EMPTY) ?: [])),
+                            0,
+                            6
+                        );
 
-                            if ($branchId) {
-                                $q->orWhereHas('stocks', function ($sq) use ($escapedSearch, $branchId) {
-                                    $sq->where('branch_id', $branchId)
-                                       ->whereHas('racks', function ($rq) use ($escapedSearch) {
-                                           $rq->where('stock_opname_racks.rack_code', 'like', "%{$escapedSearch}%")
-                                              ->orWhere('stock_opname_racks.rack_name', 'like', "%{$escapedSearch}%");
-                                       });
-                                });
-                            }
-                        })
-                        ->orderByRaw("
+                        foreach ($tokens as $term) {
+                            $escapedTerm = str_replace(['%', '_'], ['\\%', '\\_'], $term);
+                            $isCodeLike = (bool) preg_match('/^[a-zA-Z0-9\-_.]+$/', $term);
+
+                            $query->where(function ($q) use ($escapedTerm, $isCodeLike, $branchId) {
+                                $q->where('products.barcode', 'like', "%{$escapedTerm}%")
+                                  ->orWhere('products.sku', 'like', "%{$escapedTerm}%")
+                                  ->orWhere('products.name', 'like', "%{$escapedTerm}%");
+
+                                if ($isCodeLike) {
+                                    $q->orWhereRaw("CAST(JSON_EXTRACT(products.metadata, '$.additional_barcodes') AS CHAR) LIKE ?", ["%{$escapedTerm}%"]);
+                                }
+
+                                if ($branchId) {
+                                    $q->orWhereExists(function ($sub) use ($escapedTerm, $branchId) {
+                                        $sub->select(\Illuminate\Support\Facades\DB::raw(1))
+                                            ->from('stocks')
+                                            ->join('stock_stock_opname_rack', 'stock_stock_opname_rack.stock_id', '=', 'stocks.id')
+                                            ->join('stock_opname_racks', 'stock_opname_racks.id', '=', 'stock_stock_opname_rack.rack_id')
+                                            ->whereColumn('stocks.product_id', 'products.id')
+                                            ->where('stocks.branch_id', $branchId)
+                                            ->where(function ($rq) use ($escapedTerm) {
+                                                $rq->where('stock_opname_racks.rack_code', 'like', "%{$escapedTerm}%")
+                                                   ->orWhere('stock_opname_racks.rack_name', 'like', "%{$escapedTerm}%");
+                                            });
+                                    });
+                                }
+                            });
+                        }
+
+                        $escapedSearch = str_replace(['%', '_'], ['\\%', '\\_'], $search);
+                        $query->orderByRaw("
                             CASE 
                                 WHEN products.barcode LIKE ? OR products.sku LIKE ? THEN 1
                                 WHEN products.barcode LIKE ? OR products.sku LIKE ? THEN 2
                                 WHEN products.name LIKE ? THEN 3
-                                ELSE 4
+                                WHEN products.name LIKE ? THEN 4
+                                ELSE 5
                             END
-                        ", ["{$escapedSearch}%", "{$escapedSearch}%", "%{$escapedSearch}%", "%{$escapedSearch}%", "{$escapedSearch}%"]);
+                        ", ["{$escapedSearch}%", "{$escapedSearch}%", "%{$escapedSearch}%", "%{$escapedSearch}%", "{$escapedSearch}%", "%{$escapedSearch}%"]);
                     }
                 }
 
