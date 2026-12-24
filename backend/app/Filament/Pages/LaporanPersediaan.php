@@ -43,7 +43,17 @@ class LaporanPersediaan extends Page implements HasTable
                         'batch_valuation' => \App\Models\StockBatch::select(\Illuminate\Support\Facades\DB::raw('COALESCE(SUM(remaining_quantity * cost_price), 0)'))
                             ->whereColumn('product_id', 'stocks.product_id')
                             ->whereColumn('branch_id', 'stocks.branch_id')
-                            ->where('remaining_quantity', '>', 0)
+                            ->where('remaining_quantity', '>', 0),
+                        'last_gr_date' => \App\Models\GoodsReceiptItem::select(\Illuminate\Support\Facades\DB::raw('MAX(goods_receipts.receipt_date)'))
+                            ->join('goods_receipts', 'goods_receipts.id', '=', 'goods_receipt_items.goods_receipt_id')
+                            ->whereColumn('goods_receipt_items.product_id', 'stocks.product_id')
+                            ->whereColumn('goods_receipts.branch_id', 'stocks.branch_id')
+                            ->whereNotIn('goods_receipts.status', ['DRAFT', 'CANCELLED']),
+                        'last_return_date' => \App\Models\PurchaseReturnItem::select(\Illuminate\Support\Facades\DB::raw('MAX(purchase_returns.return_date)'))
+                            ->join('purchase_returns', 'purchase_returns.id', '=', 'purchase_return_items.purchase_return_id')
+                            ->whereColumn('purchase_return_items.product_id', 'stocks.product_id')
+                            ->whereColumn('purchase_returns.branch_id', 'stocks.branch_id')
+                            ->whereNotIn('purchase_returns.status', ['DRAFT', 'CANCELLED']),
                     ])
             )
             ->columns([
@@ -104,6 +114,32 @@ class LaporanPersediaan extends Page implements HasTable
                     ->placeholder('-')
                     ->searchable()
                     ->sortable()
+                    ->toggleable(isToggledHiddenByDefault: false),
+                TextColumn::make('last_gr_date')
+                    ->label('Tgl Terakhir Terima (GR)')
+                    ->date('d/m/Y')
+                    ->placeholder('Belum Pernah')
+                    ->sortable()
+                    ->badge()
+                    ->color(fn ($state) => $state ? 'info' : 'gray')
+                    ->tooltip(function ($state) {
+                        if (!$state) return 'Belum pernah ada penerimaan barang (GR)';
+                        $days = (int) round(\Carbon\Carbon::parse($state)->diffInDays(now()));
+                        return "Penerimaan terakhir {$days} hari yang lalu";
+                    })
+                    ->toggleable(isToggledHiddenByDefault: false),
+                TextColumn::make('last_return_date')
+                    ->label('Tgl Terakhir Retur')
+                    ->date('d/m/Y')
+                    ->placeholder('Belum Pernah')
+                    ->sortable()
+                    ->badge()
+                    ->color(fn ($state) => $state ? 'warning' : 'gray')
+                    ->tooltip(function ($state) {
+                        if (!$state) return 'Belum pernah ada retur pembelian';
+                        $days = (int) round(\Carbon\Carbon::parse($state)->diffInDays(now()));
+                        return "Retur terakhir {$days} hari yang lalu";
+                    })
                     ->toggleable(isToggledHiddenByDefault: false),
                 TextColumn::make('cost_price_tax')
                     ->label('Harga Pokok (Rata-rata Batch)')
