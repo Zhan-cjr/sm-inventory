@@ -112,43 +112,79 @@ export const usePosBarcodeSearch = ({
     barcodeInput.current?.focus();
   };
 
-  const handleBarcodeScan = async (barcode) => {
-    if (!barcode) return;
+  const findExactProduct = (rawCode) => {
+    const code = String(rawCode || '').trim();
+    if (!code) return { product: null, isScale: false, scaleQty: 1 };
+
+    let isScale = false;
+    let scaleItemCode = '';
+    let scaleQty = 1;
+
+    // Extract scale barcode settings
+    const userObj = JSON.parse(localStorage.getItem('pos_user')) || {};
+    const scaleEnabled = userObj.scale_barcode_enabled === true;
+
+    if (scaleEnabled) {
+      const prefix = userObj.scale_barcode_prefix || '20';
+      const itemCodeLen = parseInt(userObj.scale_barcode_item_code_length) || 5;
+      const weightLen = parseInt(userObj.scale_barcode_weight_length) || 5;
+      const weightDecimals = parseInt(userObj.scale_barcode_weight_decimal_places) || 3;
+      const expectedLen = prefix.length + itemCodeLen + weightLen + 1; // +1 for checksum
+
+      if (code.startsWith(prefix) && code.length === expectedLen) {
+        isScale = true;
+        scaleItemCode = code.substring(prefix.length, prefix.length + itemCodeLen);
+        const weightStr = code.substring(prefix.length + itemCodeLen, prefix.length + itemCodeLen + weightLen);
+        scaleQty = parseFloat(weightStr) / Math.pow(10, weightDecimals);
+      }
+    }
+
+    const searchCode = (isScale ? scaleItemCode : code).trim().toLowerCase();
+    const matchedList = barcodeMap.get(searchCode);
+    const product = matchedList && matchedList.length > 0 ? matchedList[0] : null;
+
+    return { product, isScale, scaleQty };
+  };
+
+  const doesProductMatchQuery = (product, rawQuery) => {
+    if (!product) return false;
+    const q = String(rawQuery || '').trim().toLowerCase();
+    if (!q) return false;
+
+    if ((product.name || '').toLowerCase().includes(q)) return true;
+    if ((product.sku || '').toLowerCase().includes(q)) return true;
+    if ((product.barcode || '').toLowerCase().includes(q)) return true;
+    const rawAdditional = product.metadata?.additional_barcodes;
+    if (Array.isArray(rawAdditional) && rawAdditional.some((b) => String(b).toLowerCase().includes(q))) {
+      return true;
+    }
+    return false;
+  };
+
+  const handleBarcodeScan = async (barcode, options = {}) => {
+    const cleanCode = String(barcode || '').trim();
+    if (!cleanCode) return;
     if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
     try {
-      let isScale = false;
-      let scaleItemCode = '';
-      let scaleQty = 1;
+      const { product: exactProduct, isScale, scaleQty } = findExactProduct(cleanCode);
+      let targetProduct = exactProduct;
+      let targetQty = isScale ? scaleQty : null;
 
-      // Extract scale barcode settings
-      const userObj = JSON.parse(localStorage.getItem('pos_user')) || {};
-      const scaleEnabled = userObj.scale_barcode_enabled === true;
-
-      if (scaleEnabled) {
-        const prefix = userObj.scale_barcode_prefix || '20';
-        const itemCodeLen = parseInt(userObj.scale_barcode_item_code_length) || 5;
-        const weightLen = parseInt(userObj.scale_barcode_weight_length) || 5;
-        const weightDecimals = parseInt(userObj.scale_barcode_weight_decimal_places) || 3;
-        const expectedLen = prefix.length + itemCodeLen + weightLen + 1; // +1 for checksum
-
-        if (barcode.startsWith(prefix) && barcode.length === expectedLen) {
-          isScale = true;
-          scaleItemCode = barcode.substring(prefix.length, prefix.length + itemCodeLen);
-          const weightStr = barcode.substring(prefix.length + itemCodeLen, prefix.length + itemCodeLen + weightLen);
-          scaleQty = parseFloat(weightStr) / Math.pow(10, weightDecimals);
-        }
+      // Only use single-result dropdown fallback when exact barcode match misses AND fallback actually matches current input
+      if (!targetProduct && options?.fallbackProduct && doesProductMatchQuery(options.fallbackProduct, cleanCode)) {
+        targetProduct = options.fallbackProduct;
+        targetQty = null;
       }
 
-      const searchCode = (isScale ? scaleItemCode : barcode).trim().toLowerCase();
-      const matchedList = barcodeMap.get(searchCode);
-      const product = matchedList && matchedList.length > 0 ? matchedList[0] : null;
-
-      if (product) {
-        addItemToTransaction(product, isScale ? scaleQty : null);
+      if (targetProduct) {
+        addItemToTransaction(targetProduct, targetQty);
         setSearchResults([]);
+        setHighlightedIndex(-1);
         setInputValue('');
       } else {
-        setAlertMsg({ text: `Product "${barcode}" tidak ditemukan.`, type: 'error' });
+        setSearchResults([]);
+        setHighlightedIndex(-1);
+        setAlertMsg({ text: `Product "${cleanCode}" tidak ditemukan.`, type: 'error' });
         setTimeout(() => setAlertMsg(null), 2000);
       }
     } catch (error) {

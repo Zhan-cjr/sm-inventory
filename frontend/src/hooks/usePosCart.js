@@ -128,12 +128,22 @@ export const usePosCart = ({
       setAlertMsg(null);
     }
 
-    if (existingItem) {
-      const updatedItem = { ...existingItem, quantity: existingItem.quantity + qtyToAdd, manualDiscount: manualDiscount || existingItem.manualDiscount };
-      const otherItems = items.filter(i => !(i.productId === product.id && i.customerNo === resolvedCustomerNo));
-      setItems([updatedItem, ...otherItems]);
-    } else {
-      setItems([{
+    setItems((prevItems) => {
+      const prevExisting = product.ppob_trx_type === 'inq_pay'
+        ? null
+        : prevItems.find(i => i.productId === product.id && i.customerNo === resolvedCustomerNo);
+
+      if (prevExisting) {
+        const updatedItem = {
+          ...prevExisting,
+          quantity: prevExisting.quantity + qtyToAdd,
+          manualDiscount: manualDiscount || prevExisting.manualDiscount
+        };
+        const otherItems = prevItems.filter(i => !(i.productId === product.id && i.customerNo === resolvedCustomerNo));
+        return [updatedItem, ...otherItems];
+      }
+
+      return [{
         productId: product.id,
         categoryId: product.category_id,
         sku: product.sku,
@@ -148,8 +158,8 @@ export const usePosCart = ({
         ppobRefId: inquiryData?.ref_id || null,
         ppobCostPrice: inquiryData?.cost_price || null,
         ppobCustomerName: inquiryData?.product_name || null,
-      }, ...items]);
-    }
+      }, ...prevItems];
+    });
 
     // Dismiss PWP / Bundling banner if this scanned product is the recommended product itself
     if (pwpUpsellPrompt && String(pwpUpsellPrompt.rewardProduct?.id) === String(product.id)) {

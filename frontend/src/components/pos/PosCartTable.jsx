@@ -123,14 +123,14 @@ const PosCartTable = ({
                 }, 0);
               }
             } else if (e.key === 'Enter') {
+              e.preventDefault();
               if (highlightedIndex >= 0 && highlightedIndex < searchResults.length) {
                 addItemToTransaction(searchResults[highlightedIndex]);
                 handleClearInput();
-              } else if (searchResults.length === 1) {
-                addItemToTransaction(searchResults[0]);
-                handleClearInput();
               } else {
-                handleBarcodeScan(e.target.value);
+                handleBarcodeScan(e.target.value, {
+                  fallbackProduct: searchResults.length === 1 ? searchResults[0] : null
+                });
               }
             }
             if (e.key === 'Escape') handleClearInput();
