@@ -2116,14 +2116,19 @@ class PurchaseOrderPos extends Component implements HasActions, HasForms
 
     public function render()
     {
+        $suppliersList = Supplier::where('is_active', true)
+            ->when($this->supplier_id, fn($q) => $q->orWhere('id', $this->supplier_id))
+            ->orderBy('name', 'asc')
+            ->get();
+        $selectedSupplier = $this->supplier_id ? $suppliersList->firstWhere('id', $this->supplier_id) : null;
+
         return view('livewire.purchase-order-pos', [
             'branches' => Branch::all(),
-            'suppliers' => Supplier::where('is_active', true)
-                ->when($this->supplier_id, fn($q) => $q->orWhere('id', $this->supplier_id))
-                ->orderBy('name', 'asc')
-                ->get(),
+            'suppliers' => $suppliersList,
             'topHistory' => PurchaseOrder::where('status', 'DRAFT')->latest()->limit(10)->get(),
             'riskSummary' => $this->getPoRiskSummaryProperty(),
+            'visitCycleDays' => $selectedSupplier ? (int) ($selectedSupplier->default_inventory_days ?? 14) : null,
+            'leadTimeDays' => $selectedSupplier ? (int) ($selectedSupplier->default_lead_time_days ?? 0) : 0,
         ]);
     }
 }

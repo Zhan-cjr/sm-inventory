@@ -806,11 +806,16 @@
         @php
             $isHighRisk = ($riskSummary['slow_percent'] ?? 0) >= 50;
         @endphp
-        <div style="padding: 0.75rem 1rem; background-color: {{ $isHighRisk ? '#fef2f2' : '#fffbeb' }}; border-top: 1.5px solid {{ $isHighRisk ? '#fecaca' : '#fde68a' }}; font-size: 0.8rem; color: {{ $isHighRisk ? '#991b1b' : '#92400e' }};" class="dark:bg-amber-950/30 dark:border-amber-800 dark:text-amber-200">
+        <div style="padding: 0.75rem 1rem; background-color: {{ $isHighRisk ? '#fef2f2' : '#fffbeb' }}; border-top: 1.5px solid {{ $isHighRisk ? '#ef4444' : '#f59e0b' }}; font-size: 0.8rem; color: {{ $isHighRisk ? '#7f1d1d' : '#78350f' }};">
             <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1.25rem;">
-                <strong style="font-size: 0.84rem;">
+                <strong style="font-size: 0.84rem; color: {{ $isHighRisk ? '#b91c1c' : '#b45309' }};">
                     {{ $isHighRisk ? '🚨 Peringatan Cash Flow PO:' : '⚠️ Analisa Dampak PO:' }}
                 </strong>
+                @if(!empty($visitCycleDays))
+                    <span>
+                        Siklus Kunjungan: <strong>{{ $visitCycleDays }} Hari{{ ($leadTimeDays ?? 0) > 0 ? ' (Lead Time: ' . $leadTimeDays . ' Hr)' : '' }}</strong>
+                    </span>
+                @endif
                 @if(($riskSummary['slow_count'] ?? 0) > 0)
                     <span>
                         Modal Lambat Berputar (Slow / Belum Laku):

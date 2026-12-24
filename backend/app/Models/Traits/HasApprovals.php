@@ -115,6 +115,12 @@ trait HasApprovals
         if ($supplierName) {
             $message .= "<b>Supplier:</b> {$supplierName}\n";
         }
+        if ($modelClass === 'PurchaseOrder') {
+            $cycleDays = (int) ($this->supplier?->default_inventory_days ?? 14);
+            $leadDays = (int) ($this->supplier?->default_lead_time_days ?? 0);
+            $leadText = $leadDays > 0 ? " (Lead Time: {$leadDays} hr)" : '';
+            $message .= "🔄 <b>Siklus Kunjungan:</b> {$cycleDays} hari{$leadText}\n";
+        }
         $message .= "<b>Dibuat oleh:</b> {$creatorName}\n";
         if ($reasonText) {
             $safeReason = htmlspecialchars($reasonText, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');

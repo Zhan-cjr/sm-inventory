@@ -146,8 +146,16 @@ export function MobileDocReviewModal({
                 <div>Tipe: <strong style={{ color: '#3b82f6' }}>{data.type}</strong></div>
                 {data.branch_name && <div>Cabang: <strong style={{ color: 'var(--text-main)' }}>{data.branch_name}</strong></div>}
                 {data.supplier && <div>Supplier: <strong style={{ color: 'var(--text-main)' }}>{data.supplier}</strong></div>}
+                {data.type === 'Otorisasi PO' && data.visit_cycle_days > 0 && (
+                  <div>
+                    Siklus Kunjungan:{' '}
+                    <strong style={{ color: 'var(--text-main)' }}>
+                      {data.visit_cycle_days} Hari{data.lead_time_days > 0 ? ` (Lead Time: ${data.lead_time_days} Hari)` : ''}
+                    </strong>
+                  </div>
+                )}
                 {data.over_order_reason && (
-                  <div style={{ marginTop: '6px', padding: '6px 10px', background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.25)', borderRadius: '8px', color: '#d97706', fontWeight: 600, maxHeight: '110px', overflowY: 'auto', fontSize: '0.78rem', lineHeight: 1.4 }}>
+                  <div style={{ marginTop: '6px', padding: '6px 10px', background: '#fffbeb', border: '1px solid #f59e0b', borderRadius: '8px', color: '#92400e', fontWeight: 600, maxHeight: '110px', overflowY: 'auto', fontSize: '0.78rem', lineHeight: 1.4 }}>
                     📝 Alasan Over-Order: &ldquo;{data.over_order_reason}&rdquo;
                   </div>
                 )}
@@ -166,16 +174,22 @@ export function MobileDocReviewModal({
                     style={{
                       padding: '0.75rem 0.85rem',
                       borderRadius: '12px',
-                      background: isHighRisk ? 'rgba(239, 68, 68, 0.12)' : 'rgba(245, 158, 11, 0.12)',
-                      border: isHighRisk ? '1px solid rgba(239, 68, 68, 0.4)' : '1px solid rgba(245, 158, 11, 0.35)',
-                      fontSize: '0.76rem',
-                      lineHeight: 1.45,
-                      color: isHighRisk ? '#fca5a5' : '#fcd34d',
+                      background: isHighRisk ? '#fef2f2' : '#fffbeb',
+                      border: isHighRisk ? '1.5px solid #ef4444' : '1.5px solid #f59e0b',
+                      fontSize: '0.78rem',
+                      lineHeight: 1.5,
+                      color: isHighRisk ? '#7f1d1d' : '#78350f',
                     }}
                   >
-                    <div style={{ fontWeight: 800, fontSize: '0.8rem', marginBottom: '4px', color: isHighRisk ? '#f87171' : '#fbbf24' }}>
+                    <div style={{ fontWeight: 800, fontSize: '0.82rem', marginBottom: '4px', color: isHighRisk ? '#b91c1c' : '#b45309' }}>
                       {isHighRisk ? '🚨 Peringatan Cash Flow PO' : '⚠️ Analisa Dampak PO'}
                     </div>
+                    {data.visit_cycle_days > 0 && (
+                      <div>
+                        • Siklus Kunjungan Supplier: <strong>{data.visit_cycle_days} hari</strong>
+                        {data.lead_time_days > 0 ? ` (Lead Time: ${data.lead_time_days} hari)` : ''}
+                      </div>
+                    )}
                     {rs.slow_count > 0 && (
                       <div>
                         • Lambat / Belum Laku: <strong>{rs.slow_count}/{rs.total_count} item</strong> ({rs.slow_percent}% — Rp {parseFloat(rs.slow_amount).toLocaleString('id-ID')})
@@ -187,9 +201,9 @@ export function MobileDocReviewModal({
                       </div>
                     )}
                     <div>
-                      • Fast Moving: <strong style={{ color: '#34d399' }}>{rs.healthy_count} item ({rs.healthy_percent}% — Rp {parseFloat(rs.healthy_amount).toLocaleString('id-ID')})</strong>
+                      • Fast Moving: <strong style={{ color: '#047857' }}>{rs.healthy_count} item ({rs.healthy_percent}% — Rp {parseFloat(rs.healthy_amount).toLocaleString('id-ID')})</strong>
                     </div>
-                    <div style={{ marginTop: '4px', opacity: 0.9, fontSize: '0.72rem' }}>
+                    <div style={{ marginTop: '5px', fontSize: '0.74rem', color: isHighRisk ? '#991b1b' : '#92400e', fontWeight: 500 }}>
                       {isHighRisk
                         ? `💡 ${rs.slow_percent}% nilai PO ini masuk ke barang lambat/belum laku. Dana Rp ${parseFloat(rs.slow_amount).toLocaleString('id-ID')} berisiko tertahan lebih lama di rak.`
                         : rs.slow_count > 0

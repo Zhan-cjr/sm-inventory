@@ -144,7 +144,7 @@ class DocumentApprovalController extends Controller
         $modelClass = get_class($model);
 
         if ($modelClass === \App\Models\PurchaseOrder::class) {
-            $model->load(['items.product:id,name,sku', 'supplier:id,name', 'division:id,name', 'branch:id,name']);
+            $model->load(['items.product:id,name,sku', 'supplier:id,name,default_inventory_days,default_lead_time_days', 'division:id,name', 'branch:id,name']);
             $supplierName = $model->supplier?->name;
             if ($model->division?->name) {
                 $supplierName .= ' (' . $model->division->name . ')';
@@ -153,11 +153,15 @@ class DocumentApprovalController extends Controller
             $suggestedService = app(\App\Services\SuggestedOrderService::class);
             $insights = $suggestedService->getPoItemInsights($model);
             $riskSummary = $suggestedService->summarizePoRisk($model, $insights);
+            $visitCycleDays = (int) ($model->supplier?->default_inventory_days ?? 14);
+            $leadTimeDays = (int) ($model->supplier?->default_lead_time_days ?? 0);
 
             return response()->json([
                 'type' => 'Otorisasi PO',
                 'number' => $model->po_number,
                 'supplier' => $supplierName,
+                'visit_cycle_days' => $visitCycleDays,
+                'lead_time_days' => $leadTimeDays,
                 'branch_id' => $model->branch_id,
                 'branch_name' => $model->branch?->name,
                 'date' => $model->po_date?->format('d-m-Y'),
