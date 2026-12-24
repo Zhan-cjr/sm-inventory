@@ -17,6 +17,7 @@ export function MobileDocReviewModal({
   const [stockCardData, setStockCardData] = useState(null);
   const [stockCardParams, setStockCardParams] = useState({ productId: null, branchId: null, page: 1 });
   const [flaggedItemIds, setFlaggedItemIds] = useState([]);
+  const [showAllRevisionItems, setShowAllRevisionItems] = useState(false);
 
   useEffect(() => {
     if (!isOpen) {
@@ -25,6 +26,7 @@ export function MobileDocReviewModal({
       setStockCardError(null);
       setStockCardParams({ productId: null, branchId: null, page: 1 });
       setFlaggedItemIds([]);
+      setShowAllRevisionItems(false);
     }
   }, [isOpen]);
 
@@ -214,22 +216,108 @@ export function MobileDocReviewModal({
                 );
               })()}
 
+              {data.type === 'Otorisasi PO' && (data.revision_summary?.is_revision || data.items?.some(i => i.revision_status)) && (() => {
+                const deletedItems = data.revision_summary?.deleted_items || [];
+                const revisedCount = (data.items || []).filter(i => i.revision_status).length;
+                return (
+                  <div
+                    style={{
+                      padding: '0.75rem 0.85rem',
+                      borderRadius: '12px',
+                      background: '#eff6ff',
+                      border: '1.5px solid #3b82f6',
+                      fontSize: '0.78rem',
+                      lineHeight: 1.45,
+                      color: '#1e3a8a',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <div style={{ fontWeight: 800, fontSize: '0.82rem', color: '#1d4ed8' }}>
+                        🔄 PO Hasil Revisi ({revisedCount} item diubah{deletedItems.length > 0 ? `, ${deletedItems.length} dihapus` : ''})
+                      </div>
+                      {revisedCount > 0 && (data.items?.length || 0) > revisedCount && (
+                        <button
+                          type="button"
+                          onClick={() => setShowAllRevisionItems(prev => !prev)}
+                          style={{
+                            padding: '3px 9px',
+                            borderRadius: '8px',
+                            border: '1px solid #2563eb',
+                            background: showAllRevisionItems ? '#ffffff' : '#2563eb',
+                            color: showAllRevisionItems ? '#1d4ed8' : '#ffffff',
+                            fontSize: '0.72rem',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {showAllRevisionItems ? `Fokus Item Revisi (${revisedCount})` : `Lihat Semua Item (${data.items.length})`}
+                        </button>
+                      )}
+                    </div>
+                    {deletedItems.length > 0 && (
+                      <div style={{ marginTop: '6px', paddingTop: '5px', borderTop: '1px dashed #93c5fd', fontSize: '0.74rem' }}>
+                        <strong>🗑️ Item yang dihapus saat revisi:</strong>
+                        {deletedItems.map((di, i) => (
+                          <div key={i}>
+                            • {di.product_name} (Qty sebelumnya: {parseFloat(di.qty || 0).toLocaleString('id-ID')}){di.was_flagged ? ' — [Ex-Ditolak]' : ''}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
-                {(data.type === 'Otorisasi Penerimaan Qty Gudang'
-                  ? data.items?.filter(item => item.diff > 0)
-                  : data.items
-                )?.map((item, idx) => {
+                {(() => {
+                  if (data.type === 'Otorisasi Penerimaan Qty Gudang') {
+                    return data.items?.filter(item => item.diff > 0);
+                  }
+                  const hasRevisions = data.type === 'Otorisasi PO' && (data.items || []).some(i => i.revision_status);
+                  if (hasRevisions && !showAllRevisionItems) {
+                    return (data.items || []).filter(i => i.revision_status);
+                  }
+                  return data.items;
+                })()?.map((item, idx) => {
                   const isFlagged = data.type === 'Otorisasi PO' && item.id && flaggedItemIds.includes(item.id);
+                  const revStatus = item.revision_status;
                   return (
                   <div
-                    key={idx}
+                    key={item.id || idx}
                     style={{
-                      background: isFlagged ? 'rgba(239, 68, 68, 0.12)' : 'rgba(255,255,255,0.04)',
-                      border: isFlagged ? '1px solid rgba(239, 68, 68, 0.55)' : '1px solid var(--border-light)',
+                      background: isFlagged ? 'rgba(239, 68, 68, 0.12)' : revStatus ? 'rgba(59, 130, 246, 0.06)' : 'rgba(255,255,255,0.04)',
+                      border: isFlagged ? '1px solid rgba(239, 68, 68, 0.55)' : revStatus ? '1.5px solid #3b82f6' : '1px solid var(--border-light)',
                       padding: '0.85rem',
                       borderRadius: '14px'
                     }}
                   >
+                    {revStatus && (
+                      <div style={{ marginBottom: '6px', display: 'flex', flexWrap: 'wrap', gap: '4px', alignItems: 'center' }}>
+                        <span
+                          style={{
+                            display: 'inline-block',
+                            padding: '2px 8px',
+                            borderRadius: '6px',
+                            fontSize: '0.72rem',
+                            fontWeight: 800,
+                            background: revStatus === 'revised_rejected' ? '#dbeafe' : revStatus === 'added' ? '#dcfce7' : '#fef3c7',
+                            color: revStatus === 'revised_rejected' ? '#1e40af' : revStatus === 'added' ? '#166534' : '#92400e',
+                            border: revStatus === 'revised_rejected' ? '1px solid #93c5fd' : revStatus === 'added' ? '1px solid #86efac' : '1px solid #fcd34d',
+                          }}
+                        >
+                          {revStatus === 'revised_rejected'
+                            ? `✏️ Direvisi (Ex-Ditolak): Qty ${parseFloat(item.previous_qty ?? 0).toLocaleString('id-ID')} → ${parseFloat(item.qty ?? 0).toLocaleString('id-ID')}`
+                            : revStatus === 'added'
+                              ? '➕ Ditambahkan saat Revisi'
+                              : `🔄 Diubah saat Revisi: Qty ${parseFloat(item.previous_qty ?? 0).toLocaleString('id-ID')} → ${parseFloat(item.qty ?? 0).toLocaleString('id-ID')}`}
+                        </span>
+                        {item.previous_reject_note && (
+                          <span style={{ fontSize: '0.71rem', color: '#991b1b', fontWeight: 600 }}>
+                            (Catatan tolak sebelumnya: &ldquo;{item.previous_reject_note}&rdquo;)
+                          </span>
+                        )}
+                      </div>
+                    )}
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px', marginBottom: '4px' }}>
                       <div style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-main)', flex: 1 }}>
                         {item.product_name}

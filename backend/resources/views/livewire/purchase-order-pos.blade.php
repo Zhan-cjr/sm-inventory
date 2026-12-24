@@ -492,6 +492,28 @@
         </div>
     </div>
 
+    @if($readOnly && !empty($purchaseOrder?->revision_summary['is_revision']))
+        @php
+            $deletedRevItems = $purchaseOrder->revision_summary['deleted_items'] ?? [];
+            $revisedItemCount = collect($cart)->filter(fn ($ci) => !empty($ci['revision_status']))->count();
+        @endphp
+        <div style="padding: 0.65rem 1rem; background-color: #eff6ff; border-bottom: 1.5px solid #3b82f6; color: #1e3a8a; font-size: 0.8rem;">
+            <div style="font-weight: 800; color: #1d4ed8;">
+                🔄 PO Hasil Revisi — {{ $revisedItemCount }} item ditandai berubah{{ !empty($deletedRevItems) ? ', ' . count($deletedRevItems) . ' item dihapus' : '' }}
+            </div>
+            @if(!empty($deletedRevItems))
+                <div style="margin-top: 0.25rem; font-size: 0.76rem;">
+                    <strong>🗑️ Dihapus saat revisi:</strong>
+                    @foreach($deletedRevItems as $di)
+                        <span style="display: inline-block; margin-right: 0.75rem;">
+                            • {{ $di['product_name'] ?? 'Produk' }} (Qty: {{ rtrim(rtrim(number_format((float)($di['qty'] ?? 0), 2, '.', ''), '0'), '.') ?: '0' }}){{ !empty($di['was_flagged']) ? ' [Ex-Ditolak]' : '' }}
+                        </span>
+                    @endforeach
+                </div>
+            @endif
+        </div>
+    @endif
+
     <!-- Data Grid -->
     <div style="flex: 1; overflow-y: auto;" class="bg-white dark:bg-gray-900">
         <table style="width: 100%; border-collapse: collapse; text-align: left;">
@@ -546,6 +568,31 @@
                                         <span style="display: inline-flex; align-items: center; gap: 0.3rem; font-size: 0.72rem; font-weight: 800; padding: 0.18rem 0.55rem; border-radius: 0.375rem; background-color: #fee2e2; color: #991b1b; border: 1px solid #fca5a5;">
                                             ⚠️ Ditandai Approver{{ !empty($item['approver_reject_note']) ? ': ' . $item['approver_reject_note'] : '' }}
                                         </span>
+                                    </div>
+                                @elseif(!empty($item['revision_status']))
+                                    <div style="margin-top: 0.3rem;">
+                                        @php
+                                            $rev = $item['revision_status'];
+                                            $revBg = $rev === 'revised_rejected' ? '#dbeafe' : ($rev === 'added' ? '#dcfce7' : '#fef3c7');
+                                            $revColor = $rev === 'revised_rejected' ? '#1e40af' : ($rev === 'added' ? '#166534' : '#92400e');
+                                            $revBorder = $rev === 'revised_rejected' ? '#93c5fd' : ($rev === 'added' ? '#86efac' : '#fcd34d');
+                                            $prevQ = rtrim(rtrim(number_format((float)($item['previous_qty'] ?? 0), 2, '.', ''), '0'), '.');
+                                            $currQ = rtrim(rtrim(number_format((float)($item['quantity_ordered'] ?? 0), 2, '.', ''), '0'), '.');
+                                        @endphp
+                                        <span style="display: inline-flex; align-items: center; gap: 0.3rem; font-size: 0.72rem; font-weight: 800; padding: 0.18rem 0.55rem; border-radius: 0.375rem; background-color: {{ $revBg }}; color: {{ $revColor }}; border: 1px solid {{ $revBorder }};">
+                                            @if($rev === 'revised_rejected')
+                                                ✏️ Direvisi (Ex-Ditolak): Qty {{ $prevQ ?: '0' }} → {{ $currQ ?: '0' }}
+                                            @elseif($rev === 'added')
+                                                ➕ Ditambahkan saat Revisi
+                                            @else
+                                                🔄 Diubah saat Revisi: Qty {{ $prevQ ?: '0' }} → {{ $currQ ?: '0' }}
+                                            @endif
+                                        </span>
+                                        @if(!empty($item['previous_reject_note']))
+                                            <span style="font-size: 0.7rem; color: #991b1b; margin-left: 0.25rem; font-weight: 600;">
+                                                (Alasan tolak sebelumnya: "{{ $item['previous_reject_note'] }}")
+                                            </span>
+                                        @endif
                                     </div>
                                 @endif
 

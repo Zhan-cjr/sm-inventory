@@ -175,6 +175,9 @@ class PurchaseOrderPos extends Component implements HasActions, HasForms
                 $cartItem['over_order_reason'] = $item->over_order_reason;
                 $cartItem['is_flagged_rejected'] = (bool) $item->is_flagged_rejected;
                 $cartItem['approver_reject_note'] = $item->approver_reject_note;
+                $cartItem['revision_status'] = $item->revision_status;
+                $cartItem['previous_qty'] = $item->previous_qty !== null ? (float) $item->previous_qty : null;
+                $cartItem['previous_reject_note'] = $item->previous_reject_note;
                 $this->cart[] = $cartItem;
             }
         } else {
@@ -1042,12 +1045,17 @@ class PurchaseOrderPos extends Component implements HasActions, HasForms
                 $data['po_date'] = $this->purchaseOrder->po_date;
 
                 $headerChanged = $this->hasHeaderChanges($this->purchaseOrder, $data);
-                $oldItems = $this->purchaseOrder->items()->get()->keyBy('id');
+                $oldItems = $this->purchaseOrder->items()->with('product:id,name')->get()->keyBy('id');
+                $wasRejectedOrFlagged = strtolower((string) $this->purchaseOrder->status) === 'rejected'
+                    || $oldItems->contains(fn ($i) => (bool) $i->is_flagged_rejected);
+
                 $incomingIds = collect($this->cart)->pluck('id')->filter()->all();
                 $deletedItems = $oldItems->filter(fn ($old) => !in_array($old->id, $incomingIds));
 
                 $toCreate = [];
                 $toUpdate = [];
+                $untouchedIds = [];
+                $deletedSummary = [];
                 $anyItemMutated = $deletedItems->isNotEmpty();
 
                 foreach ($this->cart as $item) {
@@ -1056,15 +1064,32 @@ class PurchaseOrderPos extends Component implements HasActions, HasForms
                     $oldItem = $itemId ? $oldItems->get($itemId) : null;
 
                     if (!$oldItem) {
+                        if ($wasRejectedOrFlagged) {
+                            $payload['revision_status'] = 'added';
+                            $payload['previous_qty'] = 0;
+                            $payload['previous_reject_note'] = null;
+                        }
                         $toCreate[] = $payload;
                         $anyItemMutated = true;
                     } elseif ((string) $oldItem->product_id !== (string) $payload['product_id']) {
                         $deletedItems->put($oldItem->id, $oldItem);
+                        if ($wasRejectedOrFlagged) {
+                            $payload['revision_status'] = 'added';
+                            $payload['previous_qty'] = 0;
+                            $payload['previous_reject_note'] = null;
+                        }
                         $toCreate[] = $payload;
                         $anyItemMutated = true;
                     } elseif ($this->hasItemChanged($oldItem, $payload)) {
+                        if ($wasRejectedOrFlagged) {
+                            $payload['revision_status'] = $oldItem->is_flagged_rejected ? 'revised_rejected' : 'modified';
+                            $payload['previous_qty'] = (float) $oldItem->quantity_ordered;
+                            $payload['previous_reject_note'] = $oldItem->is_flagged_rejected ? $oldItem->approver_reject_note : null;
+                        }
                         $toUpdate[] = ['model' => $oldItem, 'payload' => $payload];
                         $anyItemMutated = true;
+                    } else {
+                        $untouchedIds[] = $oldItem->id;
                     }
                 }
 
@@ -1073,13 +1098,39 @@ class PurchaseOrderPos extends Component implements HasActions, HasForms
                     return redirect()->to(route('filament.admin.resources.purchase-orders.index'));
                 }
 
-                if ($headerChanged) {
+                foreach ($deletedItems as $oldItem) {
+                    if ($wasRejectedOrFlagged) {
+                        $deletedSummary[] = [
+                            'product_name' => $oldItem->product?->name ?? 'Produk',
+                            'qty' => (float) $oldItem->quantity_ordered,
+                            'was_flagged' => (bool) $oldItem->is_flagged_rejected,
+                            'reject_note' => $oldItem->approver_reject_note,
+                        ];
+                    }
+                    $oldItem->delete();
+                }
+
+                if ($wasRejectedOrFlagged) {
+                    $data['revision_summary'] = [
+                        'is_revision' => true,
+                        'deleted_items' => $deletedSummary,
+                        'revised_at' => now()->toIso8601String(),
+                    ];
+                } else {
+                    $data['revision_summary'] = null;
+                }
+
+                if ($headerChanged || $wasRejectedOrFlagged || !empty($this->purchaseOrder->revision_summary)) {
                     $this->purchaseOrder->update($data);
                 }
                 $po = $this->purchaseOrder;
 
-                foreach ($deletedItems as $oldItem) {
-                    $oldItem->delete();
+                if (!empty($untouchedIds)) {
+                    PurchaseOrderItem::whereIn('id', $untouchedIds)->update([
+                        'revision_status' => null,
+                        'previous_qty' => null,
+                        'previous_reject_note' => null,
+                    ]);
                 }
 
                 foreach ($toUpdate as $pair) {

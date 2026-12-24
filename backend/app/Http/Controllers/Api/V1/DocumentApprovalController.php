@@ -169,8 +169,19 @@ class DocumentApprovalController extends Controller
                 'notes' => $model->notes,
                 'over_order_reason' => $model->over_order_reason,
                 'approval_notes' => $approval->notes,
+                'revision_summary' => $model->revision_summary,
                 'risk_summary' => $riskSummary,
-                'items' => $model->items->map(function ($item) use ($insights) {
+                'items' => $model->items
+                    ->sortBy(function ($item) {
+                        return match ($item->revision_status) {
+                            'revised_rejected' => 0,
+                            'modified' => 1,
+                            'added' => 2,
+                            default => 3,
+                        };
+                    })
+                    ->values()
+                    ->map(function ($item) use ($insights) {
                     $meta = $insights[$item->product_id] ?? [];
 
                     return [
@@ -197,6 +208,9 @@ class DocumentApprovalController extends Controller
                         'over_order_reason' => $item->over_order_reason,
                         'is_flagged_rejected' => (bool)$item->is_flagged_rejected,
                         'approver_reject_note' => $item->approver_reject_note,
+                        'revision_status' => $item->revision_status,
+                        'previous_qty' => $item->previous_qty !== null ? (float)$item->previous_qty : null,
+                        'previous_reject_note' => $item->previous_reject_note,
                     ];
                 })
             ]);

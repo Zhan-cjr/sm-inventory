@@ -142,6 +142,28 @@ trait HasApprovals
             } catch (\Throwable $e) {
                 // Skip risk summary if unavailable
             }
+
+            $revisedItems = $this->items()->with('product:id,name')->whereNotNull('revision_status')->get();
+            $deletedRevItems = data_get($this->revision_summary, 'deleted_items', []);
+            if ($revisedItems->isNotEmpty() || !empty($deletedRevItems)) {
+                $message .= "\n🔄 <b>PO Hasil Revisi (Item Berubah):</b>\n";
+                foreach ($revisedItems->take(10) as $ri) {
+                    $pName = htmlspecialchars((string) ($ri->product?->name ?? 'Produk'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+                    $oldQ = number_format((float) ($ri->previous_qty ?? 0), 0);
+                    $newQ = number_format((float) $ri->quantity_ordered, 0);
+                    $tag = match ($ri->revision_status) {
+                        'revised_rejected' => '✏️ Ex-Ditolak',
+                        'added' => '➕ Baru',
+                        default => '🔄 Diubah',
+                    };
+                    $message .= "• [{$tag}] {$pName}: <b>{$oldQ} → {$newQ}</b>\n";
+                }
+                foreach (array_slice($deletedRevItems, 0, 5) as $di) {
+                    $dName = htmlspecialchars((string) ($di['product_name'] ?? 'Produk'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+                    $dQty = number_format((float) ($di['qty'] ?? 0), 0);
+                    $message .= "• [🗑️ Dihapus] {$dName} (sebelumnya {$dQty})\n";
+                }
+            }
         }
 
         $replyMarkup = null;
