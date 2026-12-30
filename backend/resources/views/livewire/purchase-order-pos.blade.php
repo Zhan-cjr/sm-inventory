@@ -765,8 +765,17 @@
                             $rowSaran = (float) ($item['qty_saran'] ?? 0);
                             $rowAvgBln = (float) ($item['avg_bln'] ?? 0);
                             $rowSales90 = (float) ($item['sales_90d'] ?? 0);
-                            $effMonthly = $rowAvgBln > 0 ? $rowAvgBln : ($rowSales90 / 3);
+                            $rowStock = (float) ($item['stock'] ?? 0);
+                            $avg90Monthly = $rowSales90 > 0 ? round($rowSales90 / 3, 2) : 0;
+                            // Jika stok kosong/OOS atau laju 30 hari jauh di bawah rata-rata 90 hari,
+                            // gunakan rata-rata 90 hari agar estimasi tidak terdistorsi oleh stockout.
+                            $isStockoutSkewed = ($rowStock <= 0 || !empty($item['is_oos_with_history']) || ($rowAvgBln > 0 && $avg90Monthly >= ($rowAvgBln * 2)))
+                                && $avg90Monthly > $rowAvgBln;
+                            $effMonthly = $rowAvgBln > 0
+                                ? ($isStockoutSkewed ? $avg90Monthly : $rowAvgBln)
+                                : $avg90Monthly;
                             $estDays = ($rowQty > 0 && $effMonthly > 0) ? (int) round(($rowQty / $effMonthly) * 30) : null;
+                            $effMonthlyDisplay = round($effMonthly, 1);
                         @endphp
                         <td class="pos-grid-td" style="padding: 0.25rem; vertical-align: top; min-width: 8.5rem;">
                             <input onfocus="this.select()" type="number" id="qty-{{ $index }}" class="pos-input pos-grid-input" style="text-align: right; {{ $rowQty > $rowSaran ? 'border-color: #f59e0b; background-color: #fffbeb;' : '' }}" 
@@ -781,12 +790,12 @@
                                         </span>
                                     @elseif($estDays !== null && $estDays > 60)
                                         <span style="display: inline-block; font-size: 0.62rem; font-weight: 700; padding: 1px 5px; border-radius: 4px; background-color: #fee2e2; color: #991b1b; white-space: nowrap;"
-                                              title="Estimasi stok ini baru habis dalam {{ $estDays }} hari ({{ round($estDays / 30, 1) }} bulan)">
+                                              title="Estimasi stok ini habis dalam ~{{ $estDays }} hari ({{ round($estDays / 30, 1) }} bln) berdasarkan laju {{ $effMonthlyDisplay }} pcs/bln (30hr: {{ (int)$rowAvgBln }}, 90hr: {{ (int)$rowSales90 }})">
                                             ⏳ Habis ~{{ $estDays }} hari ({{ round($estDays / 30, 1) }} bln)
                                         </span>
                                     @elseif($estDays !== null)
                                         <span style="display: inline-block; font-size: 0.62rem; font-weight: 600; color: #059669; white-space: nowrap;"
-                                              title="Estimasi stok habis dalam sekitar {{ $estDays }} hari berdasarkan rata-rata penjualan">
+                                              title="Estimasi stok habis dalam ~{{ $estDays }} hari berdasarkan laju {{ $effMonthlyDisplay }} pcs/bln (30hr: {{ (int)$rowAvgBln }}, 90hr: {{ (int)$rowSales90 }})">
                                             ⏱️ Habis ~{{ $estDays }} hari
                                         </span>
                                     @endif

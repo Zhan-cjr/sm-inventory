@@ -1659,16 +1659,19 @@ class PurchaseOrderPos extends Component implements HasActions, HasForms
             $isEmptyDueToReturn = !$hasNewReceipt;
         }
 
-        // Deteksi Pasokan Macet (OOS): Sales 30 HR = 0, tetapi ada penjualan aktif signifikan di 90 hari terakhir (>= 10 pcs)
+        // Deteksi Pasokan Macet (OOS): Sales 30 HR = 0 (atau sangat tertekan akibat stok kosong),
+        // tetapi ada penjualan aktif signifikan di 90 hari terakhir (>= 10 pcs)
         // Terpicu jika stok sudah habis (<= 0) atau stok kritis menipis (<= min_qty atau <= safety_stock)
         $isOosWithHistory = false;
         $avgSalesActive = 0;
         $safetyStockVal = (float)($stockModel->safety_stock ?? 0);
         $isStockCriticalOrDepleted = ($stock <= 0) || ($minQty > 0 && $stock <= $minQty) || ($safetyStockVal > 0 && $stock <= $safetyStockVal);
-        if (!$isEmptyDueToReturn && $avgBln <= 0 && $isStockCriticalOrDepleted) {
+        $avg90Monthly = round($sales90d / 3, 1);
+        $isSuppressedByStockout = ($avgBln <= 0) || ($stock <= 0 && $avg90Monthly >= ($avgBln * 2));
+        if (!$isEmptyDueToReturn && $isSuppressedByStockout && $isStockCriticalOrDepleted) {
             if ($sales90d >= 10) {
                 $isOosWithHistory = true;
-                $avgSalesActive = round($sales90d / 3, 1);
+                $avgSalesActive = $avg90Monthly;
             }
         }
 
@@ -1743,7 +1746,7 @@ class PurchaseOrderPos extends Component implements HasActions, HasForms
         if ((float)$qtySaran <= 0) {
             $saranReason = 'Stok cukup / sales 0';
         } elseif ($isOosWithHistory) {
-            $saranReason = "Pasokan macet (90hr: " . (int)$sales90d . " pcs)";
+            $saranReason = "Pasokan macet (90hr: " . (int)$sales90d . " pcs, ~{$avgSalesActive}/bln)";
         } elseif ($avgBln > 0) {
             $saranReason = "Cover {$targetDays} hr ({$avgBln}/bln) - stok " . (float)$stock;
             if ($onOrderQty > 0) {
