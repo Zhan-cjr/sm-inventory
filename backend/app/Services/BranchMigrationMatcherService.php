@@ -49,6 +49,8 @@ class BranchMigrationMatcherService
             $p->_words = $words;
             $p->_bare_words = array_map(fn ($w) => $this->stripUnitSuffix($w), $words);
             $p->_sizes = $this->brandNormalizer->extractComparableSizes($clean);
+            $p->_qual_sizes = $this->brandNormalizer->extractQualitativeSizes($clean);
+            $p->_flavors = $this->brandNormalizer->extractFlavors($clean);
 
             $productById[$p->id] = $p;
             $this->commodityMatcher->indexGlobalProduct($p);
@@ -344,6 +346,8 @@ class BranchMigrationMatcherService
         $inputBareWords = array_map(fn ($w) => $this->stripUnitSuffix($w), $inputWords);
         $inputWordCount = max(1, count($inputWords));
         $inputSizes = $this->brandNormalizer->extractComparableSizes($cleanInput);
+        $inputQualSizes = $this->brandNormalizer->extractQualitativeSizes($cleanInput);
+        $inputFlavors = $this->brandNormalizer->extractFlavors($cleanInput);
 
         $best = null;
         $highestCombined = 0.0;
@@ -365,14 +369,39 @@ class BranchMigrationMatcherService
                 continue;
             }
 
-            // Size compatibility check: reward matching gram/ml sizes, penalize conflicting sizes (e.g. 250ML vs 675ML)
+            // Hard block conflicting flavors (e.g. ARBEIN vs NANAS, CHERRY vs BLUEBERRY)
+            $prodFlavors = $p->_flavors ?? [];
+            if (!empty($inputFlavors) && !empty($prodFlavors) && empty(array_intersect($inputFlavors, $prodFlavors))) {
+                continue;
+            }
+
+            // Hard block conflicting qualitative sizes (e.g. KECIL vs BESAR, S vs M, PJG vs PDK)
+            $prodQualSizes = $p->_qual_sizes ?? [];
+            $hasInputQual = !empty($inputQualSizes);
+            $hasProdQual = !empty($prodQualSizes);
+            if ($hasInputQual && $hasProdQual && empty(array_intersect($inputQualSizes, $prodQualSizes))) {
+                continue;
+            }
+
+            $gSell = (float) $p->selling_price;
+            $priceDiffRatio = ($rawPrice > 0 && $gSell > 0) ? abs($rawPrice - $gSell) / max($rawPrice, $gSell) : 0.25;
+
+            // Size compatibility check: reward matching gram/ml sizes, allow shrinkflation, penalize conflicting sizes
             $sizeAdjustment = 0.0;
             $prodSizes = $p->_sizes;
             if (!empty($inputSizes) && !empty($prodSizes)) {
-                if ($this->sizesAreCompatible($inputSizes, $prodSizes)) {
+                if ($this->sizesAreCompatible($inputSizes, $prodSizes, $priceDiffRatio)) {
                     $sizeAdjustment = 6.0;
                 } else {
                     $sizeAdjustment = -20.0;
+                }
+            }
+
+            // One-sided qualitative size (e.g. "SPON MANDI BESAR" vs "SPON MANDI"): only allow when price is identical
+            if ($hasInputQual !== $hasProdQual) {
+                $isSamePrice = $rawPrice > 0 && $gSell > 0 && abs($rawPrice - $gSell) <= 1.0;
+                if (!$isSamePrice) {
+                    $sizeAdjustment -= 25.0;
                 }
             }
 
@@ -381,8 +410,6 @@ class BranchMigrationMatcherService
             similar_text($cleanInput, $p->_clean, $rawStrSim);
             $effectiveStrSim = max($rawStrSim, $sortedStrSim * 0.96);
 
-            $gSell = (float) $p->selling_price;
-            $priceDiffRatio = ($rawPrice > 0 && $gSell > 0) ? abs($rawPrice - $gSell) / max($rawPrice, $gSell) : 0.25;
             $priceBonus = $priceDiffRatio <= 0.12 ? 8.0 : ($priceDiffRatio <= 0.25 ? 4.0 : ($priceDiffRatio <= 0.40 ? 0.0 : -7.0));
             $bcBonus = $barcodePrefixMatch ? 8.0 : 0.0;
 
@@ -404,14 +431,18 @@ class BranchMigrationMatcherService
         return $best;
     }
 
-    protected function sizesAreCompatible(array $sizesA, array $sizesB): bool
+    protected function sizesAreCompatible(array $sizesA, array $sizesB, float $priceDiffRatio = 1.0): bool
     {
         foreach ($sizesA as $a) {
             foreach ($sizesB as $b) {
                 if ($a === $b) return true;
                 $max = max($a, $b);
-                if ($max >= 20 && (abs($a - $b) / $max) <= 0.08) {
-                    return true; // Allow slight shrinkflation e.g. 145G vs 150G, 65G vs 68G
+                $diffRatio = abs($a - $b) / $max;
+                if ($max >= 20 && $diffRatio <= 0.08) {
+                    return true; // Allow slight shrinkflation e.g. 145G vs 150G, 80G vs 85G
+                }
+                if ($max >= 50 && $priceDiffRatio <= 0.02 && $diffRatio <= 0.15) {
+                    return true; // Allow slightly wider shrinkflation (e.g. 90ML vs 80ML) when price is identical
                 }
             }
         }

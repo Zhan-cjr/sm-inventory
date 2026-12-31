@@ -117,6 +117,8 @@ class BranchMigrationBrandNormalizer
         'CHOCO' => 'COKLAT',
         'CHOC' => 'COKLAT',
         'CHOCOLATE' => 'COKLAT',
+        'CHOCHOLATE' => 'COKLAT',
+        'CERRY' => 'CHERRY',
         'STRWB' => 'STRAWBERRY',
         'STRW' => 'STRAWBERRY',
         'STRB' => 'STRAWBERRY',
@@ -327,5 +329,157 @@ class BranchMigrationBrandNormalizer
             }
         }
         return array_values(array_unique($sizes));
+    }
+
+    /**
+     * Extract canonical qualitative size/dimension tokens (e.g. KECIL, BESAR, SIZE_S..SIZE_XXL, PANJANG, PENDEK).
+     *
+     * @return string[]
+     */
+    public function extractQualitativeSizes(string $normalizedName): array
+    {
+        $map = [
+            'K' => 'KECIL',
+            'KECIL' => 'KECIL',
+            'SMALL' => 'KECIL',
+            'MINI' => 'KECIL',
+            'B' => 'BESAR',
+            'BESAR' => 'BESAR',
+            'BIG' => 'BESAR',
+            'LARGE' => 'BESAR',
+            'SEDANG' => 'SEDANG',
+            'MEDIUM' => 'SEDANG',
+            'MED' => 'SEDANG',
+            'JUMBO' => 'JUMBO',
+            'TANGGUNG' => 'TANGGUNG',
+            'TNG' => 'TANGGUNG',
+            'SS' => 'SIZE_SS',
+            'XS' => 'SIZE_XS',
+            'S' => 'SIZE_S',
+            'M' => 'SIZE_M',
+            'L' => 'SIZE_L',
+            'XL' => 'SIZE_XL',
+            'XXL' => 'SIZE_XXL',
+            'XXXL' => 'SIZE_XXXL',
+            '2L' => 'SIZE_2L',
+            '3L' => 'SIZE_3L',
+            '4L' => 'SIZE_4L',
+            '5L' => 'SIZE_5L',
+            'PJG' => 'PANJANG',
+            'PANJANG' => 'PANJANG',
+            'PDK' => 'PENDEK',
+            'PENDEK' => 'PENDEK',
+            'PD' => 'PENDEK',
+        ];
+
+        $found = [];
+        foreach (explode(' ', $normalizedName) as $tok) {
+            if (isset($map[$tok])) {
+                $found[] = $map[$tok];
+            }
+        }
+
+        return array_values(array_unique($found));
+    }
+
+    /**
+     * Extract canonical flavor/variant tokens so distinct flavors (e.g. ARBEIN vs NANAS) are not merged.
+     *
+     * @return string[]
+     */
+    public function extractFlavors(string $normalizedName): array
+    {
+        $map = [
+            'COKLAT' => 'COKLAT',
+            'STRAWBERRY' => 'STRAWBERRY',
+            'ARBEIN' => 'ARBEIN',
+            'NANAS' => 'NANAS',
+            'PINEAPPLE' => 'NANAS',
+            'CHERRY' => 'CHERRY',
+            'BLUEBERRY' => 'BLUEBERRY',
+            'LOBI' => 'LOBI',
+            'DURIAN' => 'DURIAN',
+            'VANILLA' => 'VANILLA',
+            'CHEESE' => 'CHEESE',
+            'KEJU' => 'CHEESE',
+            'MELON' => 'MELON',
+            'JERUK' => 'ORANGE',
+            'ORANGE' => 'ORANGE',
+            'ANGGUR' => 'GRAPE',
+            'GRAPE' => 'GRAPE',
+            'APEL' => 'APPLE',
+            'APPLE' => 'APPLE',
+            'MANGGA' => 'MANGO',
+            'MANGO' => 'MANGO',
+            'PANDAN' => 'PANDAN',
+            'MOCCA' => 'MOCCA',
+            'MOKA' => 'MOCCA',
+            'KOPI' => 'COFFEE',
+            'COFFEE' => 'COFFEE',
+            'MATCHA' => 'MATCHA',
+            'GREENTEA' => 'MATCHA',
+            'CARAMEL' => 'CARAMEL',
+            'KARAMEL' => 'CARAMEL',
+            'LYCHEE' => 'LYCHEE',
+            'LECI' => 'LYCHEE',
+            'LEMON' => 'LEMON',
+            'LIME' => 'LIME',
+            'MINT' => 'MINT',
+            'MADU' => 'HONEY',
+            'HONEY' => 'HONEY',
+            'KACANG' => 'PEANUT',
+            'PEANUT' => 'PEANUT',
+            'KELAPA' => 'COCONUT',
+            'COCONUT' => 'COCONUT',
+            'PISANG' => 'BANANA',
+            'BANANA' => 'BANANA',
+            'TARO' => 'TARO',
+            'TIRAMISU' => 'TIRAMISU',
+            'CAPPUCCINO' => 'CAPPUCCINO',
+            'HAZELNUT' => 'HAZELNUT',
+            'ALMOND' => 'ALMOND',
+            'AVOCADO' => 'AVOCADO',
+            'ALPUKAT' => 'AVOCADO',
+            'JAMBU' => 'GUAVA',
+            'GUAVA' => 'GUAVA',
+            'SIRSAK' => 'SOURSOP',
+            'MARKISA' => 'PASSIONFRUIT',
+            'BLACKCURRANT' => 'BLACKCURRANT',
+            'ORIGINAL' => 'ORIGINAL',
+            'PEDAS' => 'PEDAS',
+            'SPICY' => 'PEDAS',
+            'BALADO' => 'BALADO',
+            'BBQ' => 'BBQ',
+            'BARBEQUE' => 'BBQ',
+            'SAPI' => 'BEEF',
+            'BEEF' => 'BEEF',
+            'AYAM' => 'CHICKEN',
+            'CHICKEN' => 'CHICKEN',
+            'UDANG' => 'SHRIMP',
+            'SHRIMP' => 'SHRIMP',
+            'SOTO' => 'SOTO',
+            'RENDANG' => 'RENDANG',
+            'KARI' => 'CURRY',
+            'CURRY' => 'CURRY',
+            'JAGUNG' => 'CORN',
+            'CORN' => 'CORN',
+            'BAWANG' => 'BAWANG',
+            'GORENG' => 'GORENG',
+            'BAKAR' => 'BAKAR',
+            'PANGGANG' => 'PANGGANG',
+            'GULAI' => 'GULAI',
+            'RAWON' => 'RAWON',
+            'BAKSO' => 'BAKSO',
+            'BASO' => 'BAKSO',
+        ];
+
+        $found = [];
+        foreach (explode(' ', $normalizedName) as $tok) {
+            if (isset($map[$tok])) {
+                $found[] = $map[$tok];
+            }
+        }
+
+        return array_values(array_unique($found));
     }
 }
