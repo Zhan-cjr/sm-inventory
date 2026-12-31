@@ -366,6 +366,7 @@ class BranchMigrationBrandNormalizer
             '4L' => 'SIZE_4L',
             '5L' => 'SIZE_5L',
             'PJG' => 'PANJANG',
+            'PJ' => 'PANJANG',
             'PANJANG' => 'PANJANG',
             'PDK' => 'PENDEK',
             'PENDEK' => 'PENDEK',
@@ -435,6 +436,8 @@ class BranchMigrationBrandNormalizer
             'BANANA' => 'BANANA',
             'TARO' => 'TARO',
             'TIRAMISU' => 'TIRAMISU',
+            'REDVELVET' => 'REDVELVET',
+            'SKINCARE' => 'SKINCARE',
             'CAPPUCCINO' => 'CAPPUCCINO',
             'HAZELNUT' => 'HAZELNUT',
             'ALMOND' => 'ALMOND',
@@ -481,5 +484,26 @@ class BranchMigrationBrandNormalizer
         }
 
         return array_values(array_unique($found));
+    }
+
+    /**
+     * Extract strict unit/pack counts (e.g. "4OZ", "ISI 3") that must match exactly and never be shrinkflated.
+     *
+     * @return string[]
+     */
+    public function extractStrictCounts(string $normalizedName): array
+    {
+        $counts = [];
+        if (preg_match_all('/\b(\d+(?:\.\d+)?)\s*OZ\b/', $normalizedName, $m)) {
+            foreach ($m[1] as $val) {
+                $counts[] = 'OZ:' . $val;
+            }
+        }
+        if (preg_match_all('/\bISI\s+(\d+)\b/', $normalizedName, $m)) {
+            foreach ($m[1] as $val) {
+                $counts[] = 'ISI:' . $val;
+            }
+        }
+        return array_values(array_unique($counts));
     }
 }

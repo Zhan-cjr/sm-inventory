@@ -51,6 +51,7 @@ class BranchMigrationMatcherService
             $p->_sizes = $this->brandNormalizer->extractComparableSizes($clean);
             $p->_qual_sizes = $this->brandNormalizer->extractQualitativeSizes($clean);
             $p->_flavors = $this->brandNormalizer->extractFlavors($clean);
+            $p->_strict_counts = $this->brandNormalizer->extractStrictCounts($clean);
 
             $productById[$p->id] = $p;
             $this->commodityMatcher->indexGlobalProduct($p);
@@ -200,17 +201,18 @@ class BranchMigrationMatcherService
             ?? ($tokenKey !== '' ? ($this->byTokenKey[$tokenKey] ?? []) : []);
 
         if (!empty($directCandidates)) {
-            $best = $this->pickClosestPriceCandidate($directCandidates, $rawPrice);
+            $best = $this->pickClosestPriceCandidate($directCandidates, $rawCost, $rawPrice);
             $p = $best['product'];
             $priceDiff = $best['price_diff_ratio'];
-            $isUomWarning = $priceDiff > 2.5 && $rawPrice > 0 && (float) $p->selling_price > 0;
+            $prices = $this->resolveComparablePrices($p, $rawCost, $rawPrice);
+            $isUomWarning = $priceDiff > 2.5 && $prices['branch'] > 0 && $prices['global'] > 0;
 
             return $this->buildGlobalMatchedPayload(
                 $p,
                 'SIMILARITY',
                 $isUomWarning ? 78.0 : round(max(89.0, 99.0 - ($priceDiff * 20)), 1),
                 $isUomWarning ? 'CREATE_NEW' : 'MERGE_AS_ALIAS',
-                $this->formatSimilarityNote($p, $rawPrice, $priceDiff, $isUomWarning),
+                $this->formatSimilarityNote($p, $rawCost, $rawPrice, $priceDiff, $isUomWarning),
                 $supRes,
                 $catRes
             );
@@ -235,16 +237,17 @@ class BranchMigrationMatcherService
         }
 
         if (!empty($candidateMap)) {
-            $fuzzy = $this->findBestCandidate($cleanName, $tokenKey, $cleanBarcode, $isTruncatedEanPrefix, $rawPrice, $candidateMap);
+            $fuzzy = $this->findBestCandidate($cleanName, $tokenKey, $cleanBarcode, $isTruncatedEanPrefix, $rawCost, $rawPrice, $candidateMap);
             if ($fuzzy && $fuzzy['score'] >= 74.0) {
                 $p = $fuzzy['product'];
-                $isUomWarning = $fuzzy['price_diff_ratio'] > 2.5 && $rawPrice > 0 && (float) $p->selling_price > 0;
+                $prices = $this->resolveComparablePrices($p, $rawCost, $rawPrice);
+                $isUomWarning = $fuzzy['price_diff_ratio'] > 2.5 && $prices['branch'] > 0 && $prices['global'] > 0;
                 return $this->buildGlobalMatchedPayload(
                     $p,
                     'SIMILARITY',
                     $fuzzy['score'],
                     $isUomWarning ? 'CREATE_NEW' : 'MERGE_AS_ALIAS',
-                    $this->formatSimilarityNote($p, $rawPrice, $fuzzy['price_diff_ratio'], $isUomWarning),
+                    $this->formatSimilarityNote($p, $rawCost, $rawPrice, $fuzzy['price_diff_ratio'], $isUomWarning),
                     $supRes,
                     $catRes
                 );
@@ -339,6 +342,7 @@ class BranchMigrationMatcherService
         string $inputTokenSorted,
         string $cleanBarcode,
         bool $isTruncatedEanPrefix,
+        float $rawCost,
         float $rawPrice,
         array $candidates
     ): ?array {
@@ -348,6 +352,7 @@ class BranchMigrationMatcherService
         $inputSizes = $this->brandNormalizer->extractComparableSizes($cleanInput);
         $inputQualSizes = $this->brandNormalizer->extractQualitativeSizes($cleanInput);
         $inputFlavors = $this->brandNormalizer->extractFlavors($cleanInput);
+        $inputStrictCounts = $this->brandNormalizer->extractStrictCounts($cleanInput);
 
         $best = null;
         $highestCombined = 0.0;
@@ -369,10 +374,29 @@ class BranchMigrationMatcherService
                 continue;
             }
 
-            // Hard block conflicting flavors (e.g. ARBEIN vs NANAS, CHERRY vs BLUEBERRY)
+            // Hard block conflicting or asymmetric flavors (e.g. ARBEIN vs NANAS, COKLAT vs COKLAT KACANG)
             $prodFlavors = $p->_flavors ?? [];
-            if (!empty($inputFlavors) && !empty($prodFlavors) && empty(array_intersect($inputFlavors, $prodFlavors))) {
-                continue;
+            if (!empty($inputFlavors) && !empty($prodFlavors)) {
+                $inF = $inputFlavors;
+                $prF = $prodFlavors;
+                sort($inF);
+                sort($prF);
+                if ($inF !== $prF) {
+                    continue;
+                }
+            }
+
+            // Hard block conflicting strict counts like 4OZ vs 2OZ or ISI 3 vs ISI 2
+            $prodStrictCounts = $p->_strict_counts ?? [];
+            if (!empty($inputStrictCounts) && !empty($prodStrictCounts)) {
+                foreach ($inputStrictCounts as $ic) {
+                    [$prefix] = explode(':', $ic, 2);
+                    foreach ($prodStrictCounts as $pc) {
+                        if (str_starts_with($pc, $prefix . ':') && $pc !== $ic) {
+                            continue 3;
+                        }
+                    }
+                }
             }
 
             // Hard block conflicting qualitative sizes (e.g. KECIL vs BESAR, S vs M, PJG vs PDK)
@@ -383,8 +407,12 @@ class BranchMigrationMatcherService
                 continue;
             }
 
-            $gSell = (float) $p->selling_price;
-            $priceDiffRatio = ($rawPrice > 0 && $gSell > 0) ? abs($rawPrice - $gSell) / max($rawPrice, $gSell) : 0.25;
+            $prices = $this->resolveComparablePrices($p, $rawCost, $rawPrice);
+            $branchCmpPrice = $prices['branch'];
+            $globalCmpPrice = $prices['global'];
+            $priceDiffRatio = ($branchCmpPrice > 0 && $globalCmpPrice > 0)
+                ? abs($branchCmpPrice - $globalCmpPrice) / max($branchCmpPrice, $globalCmpPrice)
+                : 0.25;
 
             // Size compatibility check: reward matching gram/ml sizes, allow shrinkflation, penalize conflicting sizes
             $sizeAdjustment = 0.0;
@@ -399,7 +427,7 @@ class BranchMigrationMatcherService
 
             // One-sided qualitative size (e.g. "SPON MANDI BESAR" vs "SPON MANDI"): only allow when price is identical
             if ($hasInputQual !== $hasProdQual) {
-                $isSamePrice = $rawPrice > 0 && $gSell > 0 && abs($rawPrice - $gSell) <= 1.0;
+                $isSamePrice = $branchCmpPrice > 0 && $globalCmpPrice > 0 && abs($branchCmpPrice - $globalCmpPrice) <= 1.0;
                 if (!$isSamePrice) {
                     $sizeAdjustment -= 25.0;
                 }
@@ -438,8 +466,8 @@ class BranchMigrationMatcherService
                 if ($a === $b) return true;
                 $max = max($a, $b);
                 $diffRatio = abs($a - $b) / $max;
-                if ($max >= 20 && $diffRatio <= 0.08) {
-                    return true; // Allow slight shrinkflation e.g. 145G vs 150G, 80G vs 85G
+                if ($max >= 50 && $diffRatio <= 0.08) {
+                    return true; // Allow slight shrinkflation e.g. 145G vs 150G, 80G vs 85G (avoid 34 vs 36 clothing sizes)
                 }
                 if ($max >= 50 && $priceDiffRatio <= 0.02 && $diffRatio <= 0.15) {
                     return true; // Allow slightly wider shrinkflation (e.g. 90ML vs 80ML) when price is identical
@@ -457,13 +485,28 @@ class BranchMigrationMatcherService
         return $word;
     }
 
-    protected function pickClosestPriceCandidate(array $candidates, float $rawPrice): array
+    protected function resolveComparablePrices(object $p, float $rawCost, float $rawPrice): array
+    {
+        $gCost = (float) ($p->cost_price ?? 0);
+        if ($rawCost > 0 && $gCost > 0) {
+            return ['branch' => $rawCost, 'global' => $gCost, 'type' => 'Beli'];
+        }
+        $gSell = (float) ($p->selling_price ?? 0);
+        if ($rawPrice > 0 && $gSell > 0) {
+            return ['branch' => $rawPrice, 'global' => $gSell, 'type' => 'Jual'];
+        }
+        return ['branch' => 0.0, 'global' => 0.0, 'type' => 'Beli'];
+    }
+
+    protected function pickClosestPriceCandidate(array $candidates, float $rawCost, float $rawPrice): array
     {
         $bestProd = $candidates[0];
         $lowestDiff = 999.0;
         foreach ($candidates as $c) {
-            $gSell = (float) $c->selling_price;
-            $diff = ($rawPrice > 0 && $gSell > 0) ? abs($rawPrice - $gSell) / max($rawPrice, $gSell) : 0.0;
+            $prices = $this->resolveComparablePrices($c, $rawCost, $rawPrice);
+            $diff = ($prices['branch'] > 0 && $prices['global'] > 0)
+                ? abs($prices['branch'] - $prices['global']) / max($prices['branch'], $prices['global'])
+                : 0.0;
             if ($diff < $lowestDiff) {
                 $lowestDiff = $diff;
                 $bestProd = $c;
@@ -472,13 +515,14 @@ class BranchMigrationMatcherService
         return ['product' => $bestProd, 'price_diff_ratio' => $lowestDiff === 999.0 ? 0.0 : $lowestDiff];
     }
 
-    protected function formatSimilarityNote(object $p, float $rawPrice, float $priceDiff, bool $isUomWarning): string
+    protected function formatSimilarityNote(object $p, float $rawCost, float $rawPrice, float $priceDiff, bool $isUomWarning): string
     {
-        $gPriceFmt = 'Rp ' . number_format((float) $p->selling_price, 0, ',', '.');
-        $cPriceFmt = 'Rp ' . number_format($rawPrice, 0, ',', '.');
+        $prices = $this->resolveComparablePrices($p, $rawCost, $rawPrice);
+        $gFmt = 'Rp ' . number_format($prices['global'], 0, ',', '.');
+        $cFmt = 'Rp ' . number_format($prices['branch'], 0, ',', '.');
         $pct = round($priceDiff * 100, 1);
         $prefix = $isUomWarning ? '⚠️ Cek Beda Satuan: ' : 'Mirip Nama & Harga: ';
-        return "{$prefix}'{$p->name}' (Global: {$gPriceFmt} vs Cabang: {$cPriceFmt}, Selisih {$pct}%).";
+        return "{$prefix}'{$p->name}' ({$prices['type']} Global: {$gFmt} vs Cabang: {$cFmt}, Selisih {$pct}%).";
     }
 
     public function normalizeExactName(string $s): string

@@ -69,6 +69,7 @@ class BranchMigrationMatcherServiceTest extends TestCase
             $p->_sizes = $normalizer->extractComparableSizes($clean);
             $p->_qual_sizes = $normalizer->extractQualitativeSizes($clean);
             $p->_flavors = $normalizer->extractFlavors($clean);
+            $p->_strict_counts = $normalizer->extractStrictCounts($clean);
 
             $bc = trim((string) $p->barcode);
             if ($bc !== '') {
@@ -124,26 +125,65 @@ class BranchMigrationMatcherServiceTest extends TestCase
     public function test_one_sided_qualitative_size_requires_identical_price_to_merge(): void
     {
         $matcher = $this->makeMatcherWithProducts([
-            ['barcode' => '55650040', 'name' => 'UI. SPON MANDI', 'price' => 6000],
-            ['barcode' => '55650018', 'name' => 'UI. JARUM PENTUL K', 'price' => 2500],
+            ['barcode' => '55650040', 'name' => 'UI. SPON MANDI', 'cost' => 5000, 'price' => 6000],
+            ['barcode' => '55650018', 'name' => 'UI. JARUM PENTUL K', 'cost' => 2000, 'price' => 2500],
         ]);
 
-        // Different price (6500 vs 6000) -> should NOT merge
-        $spon = $matcher->matchRow('002001093', 'UI- SPON MANDI BESAR', 5000, 6500);
-        $this->assertSame('NEW_PRODUCT', $spon['match_type']);
-        $this->assertSame('CREATE_NEW', $spon['suggested_action']);
+        // Different cost price (5500 vs 5000) -> should NOT merge
+        $sponDiff = $matcher->matchRow('002001093', 'UI- SPON MANDI BESAR', 5500, 6500);
+        $this->assertSame('NEW_PRODUCT', $sponDiff['match_type']);
+        $this->assertSame('CREATE_NEW', $sponDiff['suggested_action']);
 
-        // Identical price (2500 vs 2500) -> allowed to merge
-        $jarum = $matcher->matchRow('00501000639', 'UI- JARUM PENTUL BULAT', 1800, 2500);
-        $this->assertSame('SIMILARITY', $jarum['match_type']);
-        $this->assertSame('MERGE_AS_ALIAS', $jarum['suggested_action']);
+        // Identical cost price (5000 vs 5000, even if selling differs 6500 vs 6000) -> allowed to merge
+        $sponSameCost = $matcher->matchRow('002001093', 'UI- SPON MANDI BESAR', 5000, 6500);
+        $this->assertSame('SIMILARITY', $sponSameCost['match_type']);
+        $this->assertSame('MERGE_AS_ALIAS', $sponSameCost['suggested_action']);
+    }
+
+    public function test_cost_price_and_pj_normalization_and_strict_sizes_and_flavors(): void
+    {
+        $matcher = $this->makeMatcherWithProducts([
+            ['barcode' => '00900111', 'name' => 'MUKTI ROK SUTE LOVE TGN PJG', 'cost' => 35750, 'price' => 50500],
+            ['barcode' => '89940641', 'name' => 'DODO BTL PAHE 2OZ', 'cost' => 18800, 'price' => 26400],
+            ['barcode' => '00500111', 'name' => 'DN. SPON CUCI ISI 2', 'cost' => 7500, 'price' => 9000],
+            ['barcode' => '89911111', 'name' => 'HINGS SINGLET 123B 34', 'cost' => 32666, 'price' => 40000],
+            ['barcode' => '00300111', 'name' => 'ROTI SELAMAT COKLAT KACANG', 'cost' => 6375, 'price' => 7500],
+            ['barcode' => '00300112', 'name' => 'ROTI SELAMAT REDVELVET CHEESE', 'cost' => 6460, 'price' => 7600],
+        ]);
+
+        // Cost price identical + PJ == PJG -> merges
+        $muktiPj = $matcher->matchRow('31230999', 'MUKTI ROK SUTE LOVE TGN PJ', 35750, 50100);
+        $this->assertSame('SIMILARITY', $muktiPj['match_type']);
+        $this->assertSame('MERGE_AS_ALIAS', $muktiPj['suggested_action']);
+
+        // 4OZ vs 2OZ -> blocked
+        $oz = $matcher->matchRow('89940642', 'DODO BTL PAHE 4OZ', 19820, 24500);
+        $this->assertSame('NEW_PRODUCT', $oz['match_type']);
+
+        // ISI 3 vs ISI 2 -> blocked
+        $isi = $matcher->matchRow('00500112', 'DN. SPON CUPIR ISI 3', 8000, 9800);
+        $this->assertSame('NEW_PRODUCT', $isi['match_type']);
+
+        // Clothing size 36 vs 34 -> blocked (no shrinkflation)
+        $singlet = $matcher->matchRow('89911112', 'HINGS SINGLET 123B 36', 28420, 39900);
+        $this->assertSame('NEW_PRODUCT', $singlet['match_type']);
+
+        // Asymmetric flavor sets -> blocked
+        $roti1 = $matcher->matchRow('00300201', 'ROTI COKLAT KEJU SELAMAT*', 5760, 7200);
+        $this->assertSame('NEW_PRODUCT', $roti1['match_type']);
+
+        $roti2 = $matcher->matchRow('00300202', 'ROTI COKLAT SELAMAT*', 5760, 7200);
+        $this->assertSame('NEW_PRODUCT', $roti2['match_type']);
+
+        $roti3 = $matcher->matchRow('00300203', 'ROTI DBL CHEESE SELAMAT*', 6000, 7500);
+        $this->assertSame('NEW_PRODUCT', $roti3['match_type']);
     }
 
     public function test_shrinkflation_is_allowed_especially_when_price_is_identical(): void
     {
         $matcher = $this->makeMatcherWithProducts([
-            ['barcode' => '8999999031107', 'name' => 'LUX TS 80 GREEN LILY FRESH/144', 'price' => 4500],
-            ['barcode' => '8998009972461', 'name' => 'CAMPINA HULA DURIAN 80 CUP/24', 'price' => 15000],
+            ['barcode' => '8999999031107', 'name' => 'LUX TS 80 GREEN LILY FRESH/144', 'cost' => 3200, 'price' => 4500],
+            ['barcode' => '8998009972461', 'name' => 'CAMPINA HULA DURIAN 80 CUP/24', 'cost' => 12000, 'price' => 15000],
         ]);
 
         $lux = $matcher->matchRow('899999931107', 'LUX TS 85 LILY FRESH', 3200, 4000);
