@@ -13,6 +13,7 @@ class BranchMigrationMatcherService
     protected array $byCleanName = [];
     protected array $byTokenKey = [];
     protected array $byBrandWord = [];
+    protected array $bySupplierId = [];
 
     public function __construct(
         protected BranchMigrationSupplierResolverService $supplierResolver,
@@ -82,6 +83,9 @@ class BranchMigrationMatcherService
                 }
             }
             if ($tokenKey !== '') $this->byTokenKey[$tokenKey][] = $p;
+            if (!empty($p->supplier_id)) {
+                $this->bySupplierId[$p->supplier_id][] = $p;
+            }
         }
 
         if (DB::getSchemaBuilder()->hasTable('product_barcodes')) {
@@ -236,8 +240,16 @@ class BranchMigrationMatcherService
             }
         }
 
+        $isKonsinyasi = stripos((string) $rawCategory, 'KONSINYASI') !== false;
+        $resolvedSupplierId = $supRes['supplier_id'] ?? null;
+        if ($resolvedSupplierId && isset($this->bySupplierId[$resolvedSupplierId]) && ($isKonsinyasi || empty($candidateMap))) {
+            foreach ($this->bySupplierId[$resolvedSupplierId] as $cand) {
+                $candidateMap[$cand->id] = $cand;
+            }
+        }
+
         if (!empty($candidateMap)) {
-            $fuzzy = $this->findBestCandidate($cleanName, $tokenKey, $cleanBarcode, $isTruncatedEanPrefix, $rawCost, $rawPrice, $candidateMap);
+            $fuzzy = $this->findBestCandidate($cleanName, $tokenKey, $cleanBarcode, $isTruncatedEanPrefix, $rawCost, $rawPrice, $candidateMap, $resolvedSupplierId);
             if ($fuzzy && $fuzzy['score'] >= 74.0) {
                 $p = $fuzzy['product'];
                 $prices = $this->resolveComparablePrices($p, $rawCost, $rawPrice);
@@ -344,7 +356,8 @@ class BranchMigrationMatcherService
         bool $isTruncatedEanPrefix,
         float $rawCost,
         float $rawPrice,
-        array $candidates
+        array $candidates,
+        ?string $resolvedSupplierId = null
     ): ?array {
         $inputWords = array_values(array_filter(explode(' ', $cleanInput), fn ($w) => strlen($w) > 1));
         $inputBareWords = array_map(fn ($w) => $this->stripUnitSuffix($w), $inputWords);
@@ -440,10 +453,11 @@ class BranchMigrationMatcherService
 
             $priceBonus = $priceDiffRatio <= 0.12 ? 8.0 : ($priceDiffRatio <= 0.25 ? 4.0 : ($priceDiffRatio <= 0.40 ? 0.0 : -7.0));
             $bcBonus = $barcodePrefixMatch ? 8.0 : 0.0;
+            $supplierBonus = ($resolvedSupplierId !== null && ($p->supplier_id ?? null) === $resolvedSupplierId) ? 5.0 : 0.0;
 
             $combinedScore = min(
                 98.0,
-                ($effectiveStrSim * 0.45) + ($diceOverlap * 45.0) + $priceBonus + $sizeAdjustment + $bcBonus
+                ($effectiveStrSim * 0.45) + ($diceOverlap * 45.0) + $priceBonus + $sizeAdjustment + $bcBonus + $supplierBonus
             );
 
             if ($combinedScore > $highestCombined) {

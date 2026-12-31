@@ -12,10 +12,10 @@ use ReflectionClass;
 
 class BranchMigrationMatcherServiceTest extends TestCase
 {
-    private function makeMatcherWithProducts(array $catalog): BranchMigrationMatcherService
+    private function makeMatcherWithProducts(array $catalog, ?string $resolvedSupplierId = null): BranchMigrationMatcherService
     {
         $sup = $this->createMock(BranchMigrationSupplierResolverService::class);
-        $sup->method('resolve')->willReturn(['supplier_id' => null, 'division_id' => null]);
+        $sup->method('resolve')->willReturn(['supplier_id' => $resolvedSupplierId, 'division_id' => null]);
 
         $cat = $this->createMock(BranchMigrationCategoryResolverService::class);
         $cat->method('resolve')->willReturn(['category_id' => null, 'sub_category' => null]);
@@ -37,6 +37,7 @@ class BranchMigrationMatcherServiceTest extends TestCase
         $byCleanName = [];
         $byTokenKey = [];
         $byBrandWord = [];
+        $bySupplierId = [];
 
         $buildTokenSig = $ref->getMethod('buildTokenSignature');
         $extractBrand = $ref->getMethod('extractBrandWord');
@@ -51,7 +52,7 @@ class BranchMigrationMatcherServiceTest extends TestCase
                 'cost_price' => $item['cost'] ?? $item['price'],
                 'category_id' => null,
                 'sub_category' => null,
-                'supplier_id' => null,
+                'supplier_id' => $item['supplier_id'] ?? null,
                 'supplier_division_id' => null,
             ];
 
@@ -89,6 +90,9 @@ class BranchMigrationMatcherServiceTest extends TestCase
                 }
             }
             if ($tokenKey !== '') $byTokenKey[$tokenKey][] = $p;
+            if (!empty($p->supplier_id)) {
+                $bySupplierId[$p->supplier_id][] = $p;
+            }
         }
 
         $setProp('indexed', true);
@@ -97,6 +101,7 @@ class BranchMigrationMatcherServiceTest extends TestCase
         $setProp('byCleanName', $byCleanName);
         $setProp('byTokenKey', $byTokenKey);
         $setProp('byBrandWord', $byBrandWord);
+        $setProp('bySupplierId', $bySupplierId);
 
         return $matcher;
     }
@@ -240,6 +245,17 @@ class BranchMigrationMatcherServiceTest extends TestCase
         ]);
 
         $res = $matcher->matchRow('00501000253', 'TSML ESKAN JMB 4L E24', 16300, 22000);
+        $this->assertSame('SIMILARITY', $res['match_type']);
+        $this->assertSame('MERGE_AS_ALIAS', $res['suggested_action']);
+    }
+
+    public function test_same_supplier_konsinyasi_matches_even_with_different_prefix(): void
+    {
+        $matcher = $this->makeMatcherWithProducts([
+            ['barcode' => '05000011', 'name' => 'KRAOS KERUPUK UDANG 250G', 'cost' => 10000, 'price' => 12500, 'supplier_id' => 'sup-kraos'],
+        ], 'sup-kraos');
+
+        $res = $matcher->matchRow('00509999', 'KRS. KERUPUK UDANG 250GR', 10000, 12000, '[KB] KRAOS', 'KONSINYASI');
         $this->assertSame('SIMILARITY', $res['match_type']);
         $this->assertSame('MERGE_AS_ALIAS', $res['suggested_action']);
     }
