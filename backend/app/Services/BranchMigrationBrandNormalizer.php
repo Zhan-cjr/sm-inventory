@@ -195,7 +195,7 @@ class BranchMigrationBrandNormalizer
 
         // Normalize house/consignment prefixes consistently
         $s = preg_replace(
-            ['/^(TSL\.|TSL\s+|TSM\.|TSM\s+)/', '/^(TM\.|TM\s+|TMA\.|TMA\s+|TMB\.|TMB\s+|TMP\.|TMP\s+)/', '/^BERKAH\s+/'],
+            ['/^(TSML\.|TSML\s+|TSML(?=[A-Z])|TSL\.|TSL\s+|TSM\.|TSM\s+)/', '/^(TM\.|TM\s+|TMA\.|TMA\s+|TMB\.|TMB\s+|TMP\.|TMP\s+)/', '/^BERKAH\s+/'],
             ['TSM ', 'TM ', 'BS '],
             $s
         );

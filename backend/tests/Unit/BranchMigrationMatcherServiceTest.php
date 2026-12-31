@@ -232,4 +232,15 @@ class BranchMigrationMatcherServiceTest extends TestCase
         $this->assertSame('SIMILARITY', $res['match_type']);
         $this->assertSame('MERGE_AS_ALIAS', $res['suggested_action']);
     }
+
+    public function test_tsml_prefix_matches_tsm_global_product(): void
+    {
+        $matcher = $this->makeMatcherWithProducts([
+            ['barcode' => '022505444', 'name' => 'TSM. ESKAN JMB 4L', 'cost' => 16300, 'price' => 23000],
+        ]);
+
+        $res = $matcher->matchRow('00501000253', 'TSML ESKAN JMB 4L E24', 16300, 22000);
+        $this->assertSame('SIMILARITY', $res['match_type']);
+        $this->assertSame('MERGE_AS_ALIAS', $res['suggested_action']);
+    }
 }
