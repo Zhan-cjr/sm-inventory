@@ -3,6 +3,7 @@ import { Package } from 'lucide-react';
 
 export function MobileTopProductsCard({ topProducts }) {
   const hasProducts = topProducts && topProducts.length > 0;
+  const formatQty = (val) => new Intl.NumberFormat('id-ID', { maximumFractionDigits: 3 }).format(Number(val || 0));
 
   return (
     <div className="pwa-card">
@@ -39,7 +40,7 @@ export function MobileTopProductsCard({ topProducts }) {
                 </div>
               </div>
               <div style={{ fontSize: '0.85rem', fontWeight: 700, color: '#10b981', marginLeft: '0.5rem' }}>
-                {prod.total_sold} <span style={{ fontSize: '0.7rem', fontWeight: 500, color: 'var(--text-muted)' }}>terjual</span>
+                {formatQty(prod.total_sold)} <span style={{ fontSize: '0.7rem', fontWeight: 500, color: 'var(--text-muted)' }}>terjual</span>
               </div>
             </div>
           ))}
