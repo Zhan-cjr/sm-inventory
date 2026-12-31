@@ -36,6 +36,10 @@ export function MobileProductScanner({ user, authToken }) {
   const [branches, setBranches] = useState([]);
   const [selectedBranchId, setSelectedBranchId] = useState(user?.branch_id || '');
 
+  // Fetch branches if user has no default branch or is ADMIN
+  const isAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(user?.role?.toUpperCase());
+  const showBranchSelector = !user?.branch_id || isAdmin;
+
   // Barcode Print Draft Queue State
   const queueStorageKey = `pwa_barcode_draft_queue_${selectedBranchId || 'default'}`;
   const [printQueue, setPrintQueue] = useState([]);
@@ -85,10 +89,6 @@ export function MobileProductScanner({ user, authToken }) {
     if (showBranchSelector && !selectedBranchId) return;
     fetchSubmittedDrafts();
   }, [authToken, selectedBranchId, showBranchSelector]);
-
-  // Fetch branches if user has no default branch or is ADMIN
-  const isAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(user?.role?.toUpperCase());
-  const showBranchSelector = !user?.branch_id || isAdmin;
 
   useEffect(() => {
     if (showBranchSelector) {
