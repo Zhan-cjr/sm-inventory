@@ -267,6 +267,7 @@ export function MobileProductScanner({ user, authToken }) {
   };
 
   const formatCurrency = (val) => new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', minimumFractionDigits: 0 }).format(val || 0);
+  const formatQty = (val) => new Intl.NumberFormat('id-ID', { maximumFractionDigits: 3 }).format(Number(val ?? 0));
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', animation: 'fadeIn 0.3s ease-out' }}>
@@ -475,15 +476,22 @@ export function MobileProductScanner({ user, authToken }) {
                 <Layers size={16} /> Sisa Stok Sistem
               </span>
               <div style={{ textAlign: 'right' }}>
-                <span style={{ 
-                  fontWeight: 900, 
-                  fontSize: '1.1rem', 
-                  color: (scannedProduct.quantity_on_hand !== undefined ? scannedProduct.quantity_on_hand : scannedProduct.stock_quantity) <= 0 
-                    ? '#ef4444' 
-                    : ((scannedProduct.quantity_on_hand !== undefined ? scannedProduct.quantity_on_hand : scannedProduct.stock_quantity) < 5 ? '#f59e0b' : '#10b981')
-                }}>
-                  {scannedProduct.quantity_on_hand !== undefined ? scannedProduct.quantity_on_hand : scannedProduct.stock_quantity}
-                </span>
+                {(() => {
+                  const rawStock = Number(
+                    scannedProduct.quantity_on_hand !== undefined
+                      ? scannedProduct.quantity_on_hand
+                      : scannedProduct.stock_quantity
+                  ) || 0;
+                  return (
+                    <span style={{
+                      fontWeight: 900,
+                      fontSize: '1.1rem',
+                      color: rawStock <= 0 ? '#ef4444' : (rawStock < 5 ? '#f59e0b' : '#10b981')
+                    }}>
+                      {formatQty(rawStock)}
+                    </span>
+                  );
+                })()}
                 <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginLeft: '4px' }}>
                   {scannedProduct.unit_of_measure || 'Pcs'}
                 </span>
