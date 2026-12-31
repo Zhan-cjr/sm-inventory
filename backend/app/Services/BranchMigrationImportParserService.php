@@ -286,6 +286,18 @@ class BranchMigrationImportParserService
                 $payload['mapped_sub_category'] = $match['mapped_sub_category'] ?? null;
             }
 
+            if (
+                $item->mapped_supplier_id === $payload['mapped_supplier_id']
+                && $item->mapped_category_id === $payload['mapped_category_id']
+                && $item->matched_product_id === $payload['matched_product_id']
+                && $item->match_type === $payload['match_type']
+                && (float) $item->match_score === (float) $payload['match_score']
+                && $item->suggested_action === $payload['suggested_action']
+                && (string) $item->notes === (string) $payload['notes']
+            ) {
+                continue;
+            }
+
             DB::table('branch_migration_items')->where('id', $item->id)->update($payload);
         }
 

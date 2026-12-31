@@ -221,4 +221,15 @@ class BranchMigrationMatcherServiceTest extends TestCase
         $this->assertSame('SIMILARITY', $oreo['match_type']);
         $this->assertSame('MERGE_AS_ALIAS', $oreo['suggested_action']);
     }
+
+    public function test_tmb_prefix_matches_tm_global_product(): void
+    {
+        $matcher = $this->makeMatcherWithProducts([
+            ['barcode' => '05600115', 'name' => 'TM LEM AIBON', 'cost' => 2573, 'price' => 3500],
+        ]);
+
+        $res = $matcher->matchRow('93301125', 'TMB. LEM AIBON', 2573, 3500);
+        $this->assertSame('SIMILARITY', $res['match_type']);
+        $this->assertSame('MERGE_AS_ALIAS', $res['suggested_action']);
+    }
 }
