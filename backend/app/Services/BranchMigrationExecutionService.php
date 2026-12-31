@@ -20,37 +20,46 @@ class BranchMigrationExecutionService
         protected BranchMigrationCategoryResolverService $categoryResolver
     ) {}
 
-    public function executeNextChunk(BranchMigration $migration, int $chunkSize = 400): array
+    public function executeNextChunk(BranchMigration $migration, int $chunkSize = 150): array
     {
-        $items = $migration->items()
-            ->where('is_executed', false)
-            ->orderBy('row_index')
-            ->limit($chunkSize)
-            ->get();
-
-        if ($items->isEmpty()) {
-            $migration->updateCounters();
-            $migration->updateQuietly(['status' => 'COMPLETED']);
-            $this->clearBranchCaches($migration->branch_id);
-            return ['done' => true, 'executed' => 0, 'failed' => 0, 'errors' => []];
+        $lock = Cache::lock("branch_migration_exec_{$migration->id}", 120);
+        if (!$lock->get()) {
+            return ['done' => false, 'executed' => 0, 'failed' => 0, 'errors' => [], 'locked' => true];
         }
 
-        $result = $this->executeItems($migration, $items);
-        $remaining = $migration->items()->where('is_executed', false)->count();
-        $isDone = $remaining === 0;
+        try {
+            $items = $migration->items()
+                ->where('is_executed', false)
+                ->orderBy('row_index')
+                ->limit($chunkSize)
+                ->get();
 
-        if ($isDone) {
-            $migration->updateQuietly(['status' => 'COMPLETED']);
-            $this->clearBranchCaches($migration->branch_id);
+            if ($items->isEmpty()) {
+                $migration->updateCounters();
+                $migration->updateQuietly(['status' => 'COMPLETED']);
+                $this->clearBranchCaches($migration->branch_id);
+                return ['done' => true, 'executed' => 0, 'failed' => 0, 'errors' => []];
+            }
+
+            $result = $this->executeItems($migration, $items);
+            $remaining = $migration->items()->where('is_executed', false)->count();
+            $isDone = $remaining === 0;
+
+            if ($isDone) {
+                $migration->updateQuietly(['status' => 'COMPLETED']);
+                $this->clearBranchCaches($migration->branch_id);
+            }
+
+            return [
+                'done' => $isDone,
+                'executed' => $result['executed'],
+                'failed' => $result['failed'],
+                'remaining' => $remaining,
+                'errors' => $result['errors'],
+            ];
+        } finally {
+            $lock->release();
         }
-
-        return [
-            'done' => $isDone,
-            'executed' => $result['executed'],
-            'failed' => $result['failed'],
-            'remaining' => $remaining,
-            'errors' => $result['errors'],
-        ];
     }
 
     public function executeItems(BranchMigration $migration, iterable $items): array

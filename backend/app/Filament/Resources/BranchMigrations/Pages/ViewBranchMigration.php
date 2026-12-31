@@ -52,7 +52,7 @@ class ViewBranchMigration extends ViewRecord
         } elseif ($this->record->status === 'EXECUTING') {
             /** @var BranchMigrationExecutionService $executor */
             $executor = app(BranchMigrationExecutionService::class);
-            $res = $executor->executeNextChunk($this->record, 400);
+            $res = $executor->executeNextChunk($this->record, 150);
             $this->record->refresh();
 
             if (!empty($res['done'])) {
