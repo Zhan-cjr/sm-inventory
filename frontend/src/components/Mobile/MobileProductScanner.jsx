@@ -13,7 +13,14 @@ import {
   AlertCircle,
   Store,
   ArrowRight,
-  History
+  History,
+  Printer,
+  Plus,
+  Minus,
+  Trash2,
+  Send,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 
 export function MobileProductScanner({ user, authToken }) {
@@ -28,6 +35,56 @@ export function MobileProductScanner({ user, authToken }) {
   
   const [branches, setBranches] = useState([]);
   const [selectedBranchId, setSelectedBranchId] = useState(user?.branch_id || '');
+
+  // Barcode Print Draft Queue State
+  const queueStorageKey = `pwa_barcode_draft_queue_${selectedBranchId || 'default'}`;
+  const [printQueue, setPrintQueue] = useState([]);
+  const [autoAddToQueue, setAutoAddToQueue] = useState(false);
+  const autoAddRef = useRef(false);
+  const [draftTitle, setDraftTitle] = useState('');
+  const [savingDraft, setSavingDraft] = useState(false);
+  const [draftFeedback, setDraftFeedback] = useState(null);
+  const [submittedDrafts, setSubmittedDrafts] = useState([]);
+  const [showSubmittedDrafts, setShowSubmittedDrafts] = useState(false);
+
+  useEffect(() => {
+    autoAddRef.current = autoAddToQueue;
+  }, [autoAddToQueue]);
+
+  // Load local draft queue per branch
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(queueStorageKey) || '[]');
+      setPrintQueue(Array.isArray(saved) ? saved : []);
+    } catch {
+      setPrintQueue([]);
+    }
+  }, [queueStorageKey]);
+
+  // Persist local draft queue per branch
+  useEffect(() => {
+    try {
+      localStorage.setItem(queueStorageKey, JSON.stringify(printQueue));
+    } catch (e) {
+      console.error('Gagal menyimpan antrean lokal', e);
+    }
+  }, [printQueue, queueStorageKey]);
+
+  const fetchSubmittedDrafts = () => {
+    if (!authToken) return;
+    const qs = selectedBranchId ? `?branch_id=${encodeURIComponent(selectedBranchId)}` : '';
+    fetch(`/api/v1/barcode-drafts${qs}`, {
+      headers: { 'Authorization': `Bearer ${authToken}`, 'Accept': 'application/json' }
+    })
+      .then(res => res.ok ? res.json() : { data: [] })
+      .then(json => setSubmittedDrafts(Array.isArray(json?.data) ? json.data : []))
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    if (showBranchSelector && !selectedBranchId) return;
+    fetchSubmittedDrafts();
+  }, [authToken, selectedBranchId, showBranchSelector]);
 
   // Fetch branches if user has no default branch or is ADMIN
   const isAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(user?.role?.toUpperCase());
@@ -108,11 +165,105 @@ export function MobileProductScanner({ user, authToken }) {
         const filtered = prev.filter(item => item.id !== found.id);
         return [found, ...filtered].slice(0, 5);
       });
+      if (autoAddRef.current) {
+        addToPrintQueue(found, barcode, 1);
+      }
     } else {
       setError(`Produk "${barcode}" tidak ditemukan di database cabang ini.`);
       setScannedProduct(null);
     }
     setLoading(false);
+  };
+
+  const addToPrintQueue = (product, scannedBarcode = null, qty = 1) => {
+    if (!product?.id) return;
+    setPrintQueue(prev => {
+      const idx = prev.findIndex(item => item.product_id === product.id);
+      if (idx >= 0) {
+        const updated = [...prev];
+        updated[idx] = { ...updated[idx], copies: (updated[idx].copies || 1) + qty };
+        return updated;
+      }
+      return [
+        ...prev,
+        {
+          product_id: product.id,
+          name: product.name,
+          sku: product.sku || '-',
+          barcode: product.barcode || '-',
+          price: Number(product.harga_jual_1 || product.selling_price || 0),
+          copies: Math.max(1, qty),
+          scanned_barcode: scannedBarcode || product.barcode || product.sku || null,
+        }
+      ];
+    });
+    setDraftFeedback({ type: 'success', text: `"${product.name}" ditambahkan ke antrean cetak.` });
+  };
+
+  const updateQueueCopies = (productId, nextCopies) => {
+    const val = Math.max(1, parseInt(nextCopies, 10) || 1);
+    setPrintQueue(prev => prev.map(item => item.product_id === productId ? { ...item, copies: val } : item));
+  };
+
+  const removeFromQueue = (productId) => {
+    setPrintQueue(prev => prev.filter(item => item.product_id !== productId));
+  };
+
+  const handleSaveDraftToServer = async () => {
+    if (printQueue.length === 0 || savingDraft) return;
+    setSavingDraft(true);
+    setDraftFeedback(null);
+
+    try {
+      const res = await fetch('/api/v1/barcode-drafts', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${authToken}`,
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+        },
+        body: JSON.stringify({
+          branch_id: selectedBranchId || null,
+          title: draftTitle.trim() || null,
+          items: printQueue.map(item => ({
+            product_id: item.product_id,
+            copies: Math.max(1, parseInt(item.copies, 10) || 1),
+            scanned_barcode: item.scanned_barcode || null,
+          })),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.message || 'Gagal menyimpan draft cetak barcode.');
+      }
+
+      setPrintQueue([]);
+      setDraftTitle('');
+      setDraftFeedback({
+        type: 'success',
+        text: `Draft ${data?.data?.draft_number || ''} berhasil dikirim! Siap dicetak di menu Cetak Barcode PC.`,
+      });
+      fetchSubmittedDrafts();
+    } catch (err) {
+      setDraftFeedback({
+        type: 'error',
+        text: err.message || 'Gagal menghubungi server saat menyimpan draft.',
+      });
+    } finally {
+      setSavingDraft(false);
+    }
+  };
+
+  const handleDeleteSubmittedDraft = async (draftId) => {
+    try {
+      const res = await fetch(`/api/v1/barcode-drafts/${draftId}`, {
+        method: 'DELETE',
+        headers: { 'Authorization': `Bearer ${authToken}`, 'Accept': 'application/json' },
+      });
+      if (res.ok) {
+        fetchSubmittedDrafts();
+      }
+    } catch {}
   };
 
   const formatCurrency = (val) => new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', minimumFractionDigits: 0 }).format(val || 0);
@@ -182,6 +333,34 @@ export function MobileProductScanner({ user, authToken }) {
             </div>
           </button>
           
+          {/* Batch Auto-Add Toggle */}
+          <label style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '0.75rem',
+            background: autoAddToQueue ? 'rgba(16, 185, 129, 0.12)' : 'var(--bg-card)',
+            border: autoAddToQueue ? '1px solid rgba(16, 185, 129, 0.4)' : '1px solid var(--border-light)',
+            padding: '0.7rem 1rem',
+            borderRadius: '14px',
+            cursor: 'pointer'
+          }}>
+            <div>
+              <div style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-main)' }}>
+                Auto-Masuk Antrean Cetak saat Scan
+              </div>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                Setiap scan berhasil otomatis masuk antrean (Qty default: 1)
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={autoAddToQueue}
+              onChange={(e) => setAutoAddToQueue(e.target.checked)}
+              style={{ width: '18px', height: '18px', accentColor: '#10b981', cursor: 'pointer' }}
+            />
+          </label>
+
           {/* Manual Input Search Bar */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'var(--bg-card)', padding: '6px 6px 6px 14px', borderRadius: '16px', border: '1px solid var(--border-light)' }}>
             <Search size={18} color="var(--text-muted)" />
@@ -324,12 +503,259 @@ export function MobileProductScanner({ user, authToken }) {
             )}
           </div>
 
-          <button 
-            onClick={() => setScannedProduct(null)}
-            style={{ width: '100%', marginTop: '1.25rem', padding: '0.85rem', borderRadius: '14px', background: 'rgba(255,255,255,0.08)', border: '1px solid var(--border-light)', color: 'var(--text-main)', fontWeight: 700, fontSize: '0.9rem', cursor: 'pointer' }}
-          >
-            Selesai / Scan Selanjutnya
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem', marginTop: '1.25rem' }}>
+            <button
+              onClick={() => addToPrintQueue(scannedProduct, scannedProduct.barcode || manualCode, 1)}
+              style={{
+                width: '100%',
+                padding: '0.9rem',
+                borderRadius: '14px',
+                background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
+                border: 'none',
+                color: 'white',
+                fontWeight: 800,
+                fontSize: '0.92rem',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '8px',
+                boxShadow: '0 4px 14px rgba(16, 185, 129, 0.3)'
+              }}
+            >
+              <Printer size={18} />
+              + Antrean Cetak Barcode (Qty: 1)
+            </button>
+
+            <button 
+              onClick={() => setScannedProduct(null)}
+              style={{ width: '100%', padding: '0.8rem', borderRadius: '14px', background: 'rgba(255,255,255,0.08)', border: '1px solid var(--border-light)', color: 'var(--text-main)', fontWeight: 700, fontSize: '0.88rem', cursor: 'pointer' }}
+            >
+              Selesai / Scan Selanjutnya
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Draft Feedback Banner */}
+      {draftFeedback && (
+        <div style={{
+          background: draftFeedback.type === 'success' ? 'rgba(16, 185, 129, 0.12)' : 'rgba(239, 68, 68, 0.12)',
+          border: `1px solid ${draftFeedback.type === 'success' ? 'rgba(16, 185, 129, 0.35)' : 'rgba(239, 68, 68, 0.35)'}`,
+          color: draftFeedback.type === 'success' ? '#10b981' : '#ef4444',
+          padding: '0.85rem 1rem',
+          borderRadius: '14px',
+          fontSize: '0.84rem',
+          fontWeight: 700,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '0.5rem'
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            {draftFeedback.type === 'success' ? <CheckCircle2 size={18} /> : <AlertCircle size={18} />}
+            <span>{draftFeedback.text}</span>
+          </div>
+          <button onClick={() => setDraftFeedback(null)} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer' }}>
+            <X size={16} />
           </button>
+        </div>
+      )}
+
+      {/* Antrean Draft Cetak Barcode Panel */}
+      {printQueue.length > 0 && (
+        <div className="pwa-card" style={{ border: '1px solid rgba(99, 102, 241, 0.35)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.85rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Printer size={18} color="#6366f1" />
+              <div>
+                <div style={{ fontSize: '0.95rem', fontWeight: 800, color: 'var(--text-main)' }}>
+                  Antrean Draft Cetak ({printQueue.length} Produk)
+                </div>
+                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                  Total {printQueue.reduce((sum, i) => sum + (i.copies || 1), 0)} lembar • Siap dikirim ke PC Printer
+                </div>
+              </div>
+            </div>
+            <button
+              onClick={() => setPrintQueue([])}
+              style={{ background: 'none', border: 'none', color: '#ef4444', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}
+            >
+              Kosongkan
+            </button>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem', maxHeight: '280px', overflowY: 'auto', marginBottom: '0.9rem' }}>
+            {printQueue.map((item) => (
+              <div key={item.product_id} style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '0.5rem',
+                padding: '0.65rem 0.75rem',
+                borderRadius: '12px',
+                background: 'rgba(255,255,255,0.04)',
+                border: '1px solid var(--border-light)'
+              }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontWeight: 700, fontSize: '0.85rem', color: 'var(--text-main)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {item.name}
+                  </div>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                    {item.barcode} • {formatCurrency(item.price)}
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                  <button
+                    onClick={() => updateQueueCopies(item.product_id, (item.copies || 1) - 1)}
+                    style={{ width: '28px', height: '28px', borderRadius: '8px', border: '1px solid var(--border-light)', background: 'transparent', color: 'var(--text-main)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                  >
+                    <Minus size={14} />
+                  </button>
+                  <input
+                    type="number"
+                    min="1"
+                    value={item.copies}
+                    onChange={(e) => updateQueueCopies(item.product_id, e.target.value)}
+                    style={{ width: '42px', textAlign: 'center', padding: '4px 2px', borderRadius: '8px', border: '1px solid var(--border-light)', background: 'transparent', color: 'var(--text-main)', fontWeight: 800, fontSize: '0.85rem' }}
+                  />
+                  <button
+                    onClick={() => updateQueueCopies(item.product_id, (item.copies || 1) + 1)}
+                    style={{ width: '28px', height: '28px', borderRadius: '8px', border: '1px solid var(--border-light)', background: 'transparent', color: 'var(--text-main)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                  >
+                    <Plus size={14} />
+                  </button>
+                  <button
+                    onClick={() => removeFromQueue(item.product_id)}
+                    style={{ marginLeft: '4px', background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', padding: '4px' }}
+                    title="Hapus"
+                  >
+                    <Trash2 size={16} />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <input
+            type="text"
+            value={draftTitle}
+            onChange={(e) => setDraftTitle(e.target.value)}
+            placeholder="Judul / Catatan Draft (opsional, misal: Rak Minuman)..."
+            style={{
+              width: '100%',
+              padding: '0.65rem 0.85rem',
+              borderRadius: '12px',
+              border: '1px solid var(--border-light)',
+              background: 'rgba(255,255,255,0.03)',
+              color: 'var(--text-main)',
+              fontSize: '0.84rem',
+              marginBottom: '0.75rem',
+              boxSizing: 'border-box',
+              outline: 'none'
+            }}
+          />
+
+          <button
+            onClick={handleSaveDraftToServer}
+            disabled={savingDraft}
+            style={{
+              width: '100%',
+              padding: '0.9rem',
+              borderRadius: '14px',
+              background: savingDraft ? 'rgba(99, 102, 241, 0.5)' : 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)',
+              border: 'none',
+              color: 'white',
+              fontWeight: 800,
+              fontSize: '0.92rem',
+              cursor: savingDraft ? 'not-allowed' : 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '8px',
+              boxShadow: '0 4px 14px rgba(99, 102, 241, 0.35)'
+            }}
+          >
+            <Send size={17} />
+            {savingDraft ? 'Menyimpan Draft...' : 'Simpan Draft ke Server (Cetak di PC)'}
+          </button>
+        </div>
+      )}
+
+      {/* Riwayat Draft Terkirim */}
+      {submittedDrafts.length > 0 && (
+        <div className="pwa-card">
+          <button
+            onClick={() => setShowSubmittedDrafts(prev => !prev)}
+            style={{
+              width: '100%',
+              background: 'none',
+              border: 'none',
+              color: 'var(--text-main)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              cursor: 'pointer',
+              padding: 0
+            }}
+          >
+            <div style={{ fontSize: '0.84rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <Printer size={16} color="#10b981" />
+              Draft Barcode Terkirim ({submittedDrafts.length})
+            </div>
+            {showSubmittedDrafts ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
+          </button>
+
+          {showSubmittedDrafts && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem', marginTop: '0.75rem' }}>
+              {submittedDrafts.slice(0, 10).map((d) => {
+                const isPrinted = d.status === 'PRINTED';
+                return (
+                  <div key={d.id} style={{
+                    padding: '0.65rem 0.75rem',
+                    borderRadius: '12px',
+                    background: 'rgba(255,255,255,0.03)',
+                    border: '1px solid var(--border-light)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.5rem'
+                  }}>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontWeight: 700, fontSize: '0.82rem', color: 'var(--text-main)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {d.title || d.draft_number}
+                      </div>
+                      <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                        {d.draft_number} • {d.items_count || d.items?.length || 0} item ({d.items_sum_copies || 0} lbr)
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <span style={{
+                        fontSize: '0.68rem',
+                        fontWeight: 800,
+                        padding: '3px 8px',
+                        borderRadius: '99px',
+                        background: isPrinted ? 'rgba(16, 185, 129, 0.15)' : 'rgba(245, 158, 11, 0.15)',
+                        color: isPrinted ? '#10b981' : '#f59e0b'
+                      }}>
+                        {isPrinted ? 'Sudah Dicetak' : 'Menunggu Cetak'}
+                      </span>
+                      {!isPrinted && (
+                        <button
+                          onClick={() => handleDeleteSubmittedDraft(d.id)}
+                          style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', padding: '2px' }}
+                          title="Hapus Draft"
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 

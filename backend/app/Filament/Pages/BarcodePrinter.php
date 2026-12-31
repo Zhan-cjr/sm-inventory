@@ -13,6 +13,7 @@ use App\Models\Product;
 use App\Models\GoodsReceipt;
 use App\Models\Branch;
 use App\Models\Stock;
+use App\Models\BarcodePrintDraft;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Cache;
 use BezhanSalleh\FilamentShield\Traits\HasPageShield;
@@ -31,6 +32,8 @@ class BarcodePrinter extends Page implements HasForms
     protected string $view = 'filament.pages.barcode-printer';
 
     public ?array $data = [];
+
+    public array $loaded_draft_ids = [];
 
     public function mount(): void
     {
@@ -400,15 +403,147 @@ class BarcodePrinter extends Page implements HasForms
     public function clearAll(): void
     {
         $this->data['print_items'] = [];
+        $this->loaded_draft_ids = [];
         \Filament\Notifications\Notification::make()
             ->title('Semua data antrean berhasil dikosongkan')
             ->success()
             ->send();
     }
 
+    public function loadDraftById(string $draftId, string $copiesMode = 'draft'): int
+    {
+        $draft = BarcodePrintDraft::with(['items.product', 'branch', 'user'])->find($draftId);
+        if (!$draft) {
+            return 0;
+        }
+
+        if ($draft->branch_id && empty($this->data['branch_id']) && !auth()->user()->branch_id) {
+            $this->data['branch_id'] = $draft->branch_id;
+            $this->form->fill(array_merge($this->data, ['branch_id' => $draft->branch_id]));
+        }
+
+        $branchId = $this->data['branch_id'] ?? $draft->branch_id ?? auth()->user()->branch_id;
+        $currentItems = $this->data['print_items'] ?? [];
+        $existingMap = [];
+        foreach ($currentItems as $idx => $it) {
+            $existingMap[$it['product_id']] = $idx;
+        }
+
+        $countAdded = 0;
+        foreach ($draft->items as $item) {
+            $product = $item->product;
+            if (!$product || !$product->is_active || $product->product_type === 'digital') {
+                continue;
+            }
+
+            $copies = $copiesMode === 'single' ? 1 : max(1, (int) $item->copies);
+
+            if (isset($existingMap[$product->id])) {
+                $idx = $existingMap[$product->id];
+                $currentItems[$idx]['copies'] += $copies;
+            } else {
+                $stock = $branchId ? Stock::where('product_id', $product->id)->where('branch_id', $branchId)->first() : null;
+                $price = ($stock && $stock->selling_price > 0) ? $stock->selling_price : $product->selling_price;
+                $velocity = static::getProductVelocityCategory($product->id, $branchId);
+
+                $currentItems[] = [
+                    'product_id' => $product->id,
+                    'name' => $product->name,
+                    'sku' => $product->sku ?? '-',
+                    'barcode' => $product->barcode ?? '-',
+                    'price' => (float) $price,
+                    'copies' => (int) $copies,
+                    'velocity' => $velocity,
+                ];
+                $existingMap[$product->id] = count($currentItems) - 1;
+            }
+            $countAdded++;
+        }
+
+        $this->data['print_items'] = $currentItems;
+
+        if (!in_array($draft->id, $this->loaded_draft_ids, true)) {
+            $this->loaded_draft_ids[] = $draft->id;
+        }
+
+        if ($countAdded > 0) {
+            $label = $draft->title ?: $draft->draft_number;
+            \Filament\Notifications\Notification::make()
+                ->title("Berhasil memuat {$countAdded} produk dari Draft ({$label})")
+                ->success()
+                ->send();
+        } else {
+            \Filament\Notifications\Notification::make()
+                ->title('Tidak ada produk fisik aktif pada draft ini')
+                ->warning()
+                ->send();
+        }
+
+        return $countAdded;
+    }
+
     protected function getHeaderActions(): array
     {
         return [
+            Action::make('load_mobile_draft')
+                ->label('Muat Draft Scan HP')
+                ->icon('heroicon-o-device-phone-mobile')
+                ->color('primary')
+                ->modalHeading('Muat Draft Scan dari HP (PWA)')
+                ->modalDescription('Pilih draft hasil scan dari menu Cek Barang PWA untuk dimuat ke antrean cetak.')
+                ->modalWidth('xl')
+                ->form([
+                    \Filament\Forms\Components\Toggle::make('include_printed')
+                        ->label('Tampilkan juga draft yang sudah pernah dicetak')
+                        ->default(false)
+                        ->live(),
+
+                    Select::make('draft_id')
+                        ->label('Pilih Draft Scan HP')
+                        ->placeholder('Pilih draft antrean...')
+                        ->searchable()
+                        ->options(function ($get) {
+                            $branchId = auth()->user()->branch_id ?? $this->data['branch_id'] ?? null;
+                            $includePrinted = (bool) $get('include_printed');
+
+                            return BarcodePrintDraft::query()
+                                ->with(['user', 'branch'])
+                                ->withCount('items')
+                                ->withSum('items', 'copies')
+                                ->when($branchId, fn($q) => $q->where('branch_id', $branchId))
+                                ->when(!$includePrinted, fn($q) => $q->where('status', 'DRAFT'))
+                                ->orderByDesc('created_at')
+                                ->limit(30)
+                                ->get()
+                                ->mapWithKeys(function ($draft) {
+                                    $date = $draft->created_at ? $draft->created_at->format('d/m H:i') : '-';
+                                    $staff = $draft->user?->name ?? 'Staf';
+                                    $title = $draft->title ?: $draft->draft_number;
+                                    $statusTag = $draft->status === 'PRINTED' ? '[Sudah Cetak] ' : '';
+                                    $itemsCount = (int) ($draft->items_count ?? 0);
+                                    $copiesSum = (int) ($draft->items_sum_copies ?? 0);
+                                    return [$draft->id => "{$statusTag}[{$date}] {$title} • {$staff} ({$itemsCount} item / {$copiesSum} lbr)"];
+                                })
+                                ->toArray();
+                        })
+                        ->required(),
+
+                    Select::make('copies_mode')
+                        ->label('Aturan Jumlah Lembar')
+                        ->options([
+                            'draft' => '📱 Sesuai Qty Draft Scan HP (Default)',
+                            'single' => '🏷️ Tepat 1 Lembar Per Produk (Pricecard Rak)',
+                        ])
+                        ->default('draft')
+                        ->required(),
+                ])
+                ->action(function (array $data) {
+                    $this->loadDraftById(
+                        $data['draft_id'],
+                        $data['copies_mode'] ?? 'draft'
+                    );
+                }),
+
             Action::make('load_receipt')
                 ->label('Load Data Penerimaan (GR)')
                 ->icon('heroicon-o-arrow-down-tray')
@@ -577,6 +712,16 @@ class BarcodePrinter extends Page implements HasForms
 
         $sessionKey = (string) Str::uuid();
         Cache::put('print_queue_' . $sessionKey, $items, now()->addHours(1));
+
+        if (!empty($this->loaded_draft_ids)) {
+            BarcodePrintDraft::whereIn('id', $this->loaded_draft_ids)
+                ->where('status', 'DRAFT')
+                ->update([
+                    'status' => 'PRINTED',
+                    'printed_at' => now(),
+                    'printed_by' => auth()->id(),
+                ]);
+        }
 
         $url = route($routeName, [
             'session_key' => $sessionKey,
