@@ -252,7 +252,7 @@ class BranchMigrationMatcherService
 
         if (!empty($candidateMap)) {
             $fuzzy = $this->findBestCandidate($cleanName, $tokenKey, $cleanBarcode, $isTruncatedEanPrefix, $rawCost, $rawPrice, $candidateMap, $resolvedSupplierId);
-            if ($fuzzy && $fuzzy['score'] >= 74.0) {
+            if ($fuzzy && $fuzzy['score'] >= 82.0) {
                 $p = $fuzzy['product'];
                 $prices = $this->resolveComparablePrices($p, $rawCost, $rawPrice);
                 $isUomWarning = $fuzzy['price_diff_ratio'] > 2.5 && $prices['branch'] > 0 && $prices['global'] > 0;

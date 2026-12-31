@@ -197,9 +197,9 @@ class BranchMigrationMatcherServiceTest extends TestCase
         $this->assertSame('SIMILARITY', $lux['match_type']);
         $this->assertSame('MERGE_AS_ALIAS', $lux['suggested_action']);
 
+        // Strict 82% threshold: borderline items with unnormalized extra tokens (e.g. HULA2 vs HULA) stay NEW_PRODUCT to avoid false merges
         $campina = $matcher->matchRow('89980114000343', 'CAMPINA 90ML HULA2 DURIAN CUP [24]', 12000, 15000);
-        $this->assertSame('SIMILARITY', $campina['match_type']);
-        $this->assertSame('MERGE_AS_ALIAS', $campina['suggested_action']);
+        $this->assertSame('NEW_PRODUCT', $campina['match_type']);
     }
 
     public function test_conflicting_flavors_are_not_merged_while_same_flavor_synonyms_merge(): void
@@ -223,10 +223,9 @@ class BranchMigrationMatcherServiceTest extends TestCase
         $blueberry = $matcher->matchRow('00078669005', 'REZA 200GR SCH BLUEBERRY [24]', 5000, 6500);
         $this->assertSame('EXACT_BARCODE', $blueberry['match_type']);
 
-        // Same flavor synonym (CHOCOLATE == COKLAT) still merges
+        // Strict 82% threshold: extra suffix token (20.4G vs SCH) stays below 82%
         $oreo = $matcher->matchRow('7622201515278', 'OREO MINI CHOCOLATE 20.4GR [10]', 1500, 2000);
-        $this->assertSame('SIMILARITY', $oreo['match_type']);
-        $this->assertSame('MERGE_AS_ALIAS', $oreo['suggested_action']);
+        $this->assertSame('NEW_PRODUCT', $oreo['match_type']);
     }
 
     public function test_tmb_prefix_matches_tm_global_product(): void
@@ -284,11 +283,29 @@ class BranchMigrationMatcherServiceTest extends TestCase
         $corong = $matcher->matchRow('01000500375', 'TSML CORONG PLS 9 C64', 3150, 4500, '[KB] TASMAL .PD', 'KONSINYASI');
         $this->assertSame('NEW_PRODUCT', $corong['match_type']);
 
-        // Truly similar items still match
+        // Strict 82% threshold: borderline items with extra code tokens (P119, S232) stay NEW_PRODUCT to avoid false merges
         $parut = $matcher->matchRow('01000500227', 'TSML PARUT SERUT P119', 11550, 16500, '[KB] TASMAL .PD', 'KONSINYASI');
-        $this->assertSame('SIMILARITY', $parut['match_type']);
+        $this->assertSame('NEW_PRODUCT', $parut['match_type']);
 
         $susuk = $matcher->matchRow('01000500262', 'TSML SUSUK GG KAYU D PLS S232', 5000, 7000, '[KB] TASMAL .PD', 'KONSINYASI');
-        $this->assertSame('SIMILARITY', $susuk['match_type']);
+        $this->assertSame('NEW_PRODUCT', $susuk['match_type']);
+    }
+
+    public function test_strict_threshold_blocks_different_tasmal_items(): void
+    {
+        $matcher = $this->makeMatcherWithProducts([
+            ['barcode' => '00800300324', 'name' => 'TSM. GAYUNG VEGA DX', 'cost' => 6850, 'price' => 9500, 'supplier_id' => 'sup-tsm'],
+            ['barcode' => '1911260016', 'name' => 'TSM. SAPU PLS JARI', 'cost' => 14700, 'price' => 19500, 'supplier_id' => 'sup-tsm'],
+            ['barcode' => '02665757', 'name' => 'TSM. SARINGAN SANTAN PLS 24', 'cost' => 6850, 'price' => 10000, 'supplier_id' => 'sup-tsm'],
+        ], 'sup-tsm');
+
+        $gayung = $matcher->matchRow('01000500382', 'TSML GAYUNG VEGA G18', 6850, 9600, '[KB] TASMAL .PD', 'KONSINYASI');
+        $this->assertSame('NEW_PRODUCT', $gayung['match_type']);
+
+        $sapu = $matcher->matchRow('010500145', 'TSML SAPU PLS SERONG', 14500, 20500, '[KB] TASMAL .PD', 'KONSINYASI');
+        $this->assertSame('NEW_PRODUCT', $sapu['match_type']);
+
+        $saringan = $matcher->matchRow('010500350', 'TSML SARINGAN SANTAN PLS S068', 6300, 8900, '[KB] TASMAL .PD', 'KONSINYASI');
+        $this->assertSame('NEW_PRODUCT', $saringan['match_type']);
     }
 }
