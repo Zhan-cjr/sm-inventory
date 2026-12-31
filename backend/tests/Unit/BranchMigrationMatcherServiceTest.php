@@ -71,6 +71,8 @@ class BranchMigrationMatcherServiceTest extends TestCase
             $p->_qual_sizes = $normalizer->extractQualitativeSizes($clean);
             $p->_flavors = $normalizer->extractFlavors($clean);
             $p->_strict_counts = $normalizer->extractStrictCounts($clean);
+            $p->_colors = $normalizer->extractColors($clean);
+            $p->_small_nums = $normalizer->extractSmallNumbers($clean);
 
             $bc = trim((string) $p->barcode);
             if ($bc !== '') {
@@ -206,7 +208,7 @@ class BranchMigrationMatcherServiceTest extends TestCase
             ['barcode' => '78669001', 'name' => 'REZA SCH 200 NANAS (24)', 'price' => 6500],
             ['barcode' => '78669011', 'name' => 'REZA CUP 150 BLUEBERRY (24)', 'price' => 6500],
             ['barcode' => '78669005', 'name' => 'REZA SCH 200 BLUEBERRY (24)', 'price' => 6500],
-            ['barcode' => '7622210515278', 'name' => 'OREO MINI COKLAT SCH/10', 'price' => 2000],
+            ['barcode' => '7622210515278', 'name' => 'OREO MINI COKLAT SCH/10', 'cost' => 1500, 'price' => 2000],
         ]);
 
         $arbein = $matcher->matchRow('000078669004', 'REZA 200GR SCH ARBEIN [24]', 5000, 6500);
@@ -258,5 +260,35 @@ class BranchMigrationMatcherServiceTest extends TestCase
         $res = $matcher->matchRow('00509999', 'KRS. KERUPUK UDANG 250GR', 10000, 12000, '[KB] KRAOS', 'KONSINYASI');
         $this->assertSame('SIMILARITY', $res['match_type']);
         $this->assertSame('MERGE_AS_ALIAS', $res['suggested_action']);
+    }
+
+    public function test_tasmal_overmatching_guards_color_small_numbers_and_no_supplier_score_boost(): void
+    {
+        $matcher = $this->makeMatcherWithProducts([
+            ['barcode' => '1021120055', 'name' => 'TSM.HANGER KAWAT', 'cost' => 10500, 'price' => 14000, 'supplier_id' => 'sup-tsm'],
+            ['barcode' => '02250508', 'name' => 'TSM. TOPLES KTK CNTK 500ML', 'cost' => 5000, 'price' => 7000, 'supplier_id' => 'sup-tsm'],
+            ['barcode' => '1021120052', 'name' => 'TSM.CORONG PLS 12', 'cost' => 3450, 'price' => 5000, 'supplier_id' => 'sup-tsm'],
+            ['barcode' => '1021120165', 'name' => 'TSM.PARUT SERUT', 'cost' => 11000, 'price' => 14000, 'supplier_id' => 'sup-tsm'],
+            ['barcode' => '00800300804', 'name' => 'TSM.SUSUK GG KAYU SEGILIMA PLS', 'cost' => 5000, 'price' => 6000, 'supplier_id' => 'sup-tsm'],
+        ], 'sup-tsm');
+
+        // One-sided color WRN with different cost price -> blocked
+        $hangerWrn = $matcher->matchRow('01000500173', 'TSML HANGER KAWAT WRN H06', 13200, 18500, '[KB] TASMAL .PD', 'KONSINYASI');
+        $this->assertSame('NEW_PRODUCT', $hangerWrn['match_type']);
+
+        // Different name + different cost price (no artificial +5 supplier bonus) -> blocked
+        $toples = $matcher->matchRow('01000500312', 'TSML TOPLES KTK T192', 4750, 6600, '[KB] TASMAL .PD', 'KONSINYASI');
+        $this->assertSame('NEW_PRODUCT', $toples['match_type']);
+
+        // Small standalone number conflict (9 vs 12) -> blocked
+        $corong = $matcher->matchRow('01000500375', 'TSML CORONG PLS 9 C64', 3150, 4500, '[KB] TASMAL .PD', 'KONSINYASI');
+        $this->assertSame('NEW_PRODUCT', $corong['match_type']);
+
+        // Truly similar items still match
+        $parut = $matcher->matchRow('01000500227', 'TSML PARUT SERUT P119', 11550, 16500, '[KB] TASMAL .PD', 'KONSINYASI');
+        $this->assertSame('SIMILARITY', $parut['match_type']);
+
+        $susuk = $matcher->matchRow('01000500262', 'TSML SUSUK GG KAYU D PLS S232', 5000, 7000, '[KB] TASMAL .PD', 'KONSINYASI');
+        $this->assertSame('SIMILARITY', $susuk['match_type']);
     }
 }

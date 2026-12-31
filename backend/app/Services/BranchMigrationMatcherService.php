@@ -53,6 +53,8 @@ class BranchMigrationMatcherService
             $p->_qual_sizes = $this->brandNormalizer->extractQualitativeSizes($clean);
             $p->_flavors = $this->brandNormalizer->extractFlavors($clean);
             $p->_strict_counts = $this->brandNormalizer->extractStrictCounts($clean);
+            $p->_colors = $this->brandNormalizer->extractColors($clean);
+            $p->_small_nums = $this->brandNormalizer->extractSmallNumbers($clean);
 
             $productById[$p->id] = $p;
             $this->commodityMatcher->indexGlobalProduct($p);
@@ -366,6 +368,8 @@ class BranchMigrationMatcherService
         $inputQualSizes = $this->brandNormalizer->extractQualitativeSizes($cleanInput);
         $inputFlavors = $this->brandNormalizer->extractFlavors($cleanInput);
         $inputStrictCounts = $this->brandNormalizer->extractStrictCounts($cleanInput);
+        $inputColors = $this->brandNormalizer->extractColors($cleanInput);
+        $inputSmallNums = $this->brandNormalizer->extractSmallNumbers($cleanInput);
 
         $best = null;
         $highestCombined = 0.0;
@@ -420,6 +424,20 @@ class BranchMigrationMatcherService
                 continue;
             }
 
+            // Hard block conflicting small standalone numbers (e.g. "CORONG PLS 9" vs "CORONG PLS 12")
+            $prodSmallNums = $p->_small_nums ?? [];
+            if (!empty($inputSmallNums) && !empty($prodSmallNums) && empty(array_intersect($inputSmallNums, $prodSmallNums))) {
+                continue;
+            }
+
+            // Hard block conflicting colors (e.g. HITAM vs PUTIH)
+            $prodColors = $p->_colors ?? [];
+            $hasInputColor = !empty($inputColors);
+            $hasProdColor = !empty($prodColors);
+            if ($hasInputColor && $hasProdColor && empty(array_intersect($inputColors, $prodColors))) {
+                continue;
+            }
+
             $prices = $this->resolveComparablePrices($p, $rawCost, $rawPrice);
             $branchCmpPrice = $prices['branch'];
             $globalCmpPrice = $prices['global'];
@@ -438,12 +456,11 @@ class BranchMigrationMatcherService
                 }
             }
 
-            // One-sided qualitative size (e.g. "SPON MANDI BESAR" vs "SPON MANDI"): only allow when price is identical
-            if ($hasInputQual !== $hasProdQual) {
-                $isSamePrice = $branchCmpPrice > 0 && $globalCmpPrice > 0 && abs($branchCmpPrice - $globalCmpPrice) <= 1.0;
-                if (!$isSamePrice) {
-                    $sizeAdjustment -= 25.0;
-                }
+            // One-sided qualitative size or color (e.g. "SPON MANDI BESAR" vs "SPON MANDI", "HANGER KAWAT WRN" vs "HANGER KAWAT"):
+            // only allow when comparable price is identical
+            $isSamePrice = $branchCmpPrice > 0 && $globalCmpPrice > 0 && abs($branchCmpPrice - $globalCmpPrice) <= 1.0;
+            if (($hasInputQual !== $hasProdQual || $hasInputColor !== $hasProdColor) && !$isSamePrice) {
+                $sizeAdjustment -= 25.0;
             }
 
             // Order-independent sorted string similarity + original string similarity
@@ -451,13 +468,12 @@ class BranchMigrationMatcherService
             similar_text($cleanInput, $p->_clean, $rawStrSim);
             $effectiveStrSim = max($rawStrSim, $sortedStrSim * 0.96);
 
-            $priceBonus = $priceDiffRatio <= 0.12 ? 8.0 : ($priceDiffRatio <= 0.25 ? 4.0 : ($priceDiffRatio <= 0.40 ? 0.0 : -7.0));
+            $priceBonus = $priceDiffRatio <= 0.02 ? 8.0 : ($priceDiffRatio <= 0.10 ? 4.0 : ($priceDiffRatio <= 0.20 ? 0.0 : -7.0));
             $bcBonus = $barcodePrefixMatch ? 8.0 : 0.0;
-            $supplierBonus = ($resolvedSupplierId !== null && ($p->supplier_id ?? null) === $resolvedSupplierId) ? 5.0 : 0.0;
 
             $combinedScore = min(
                 98.0,
-                ($effectiveStrSim * 0.45) + ($diceOverlap * 45.0) + $priceBonus + $sizeAdjustment + $bcBonus + $supplierBonus
+                ($effectiveStrSim * 0.45) + ($diceOverlap * 45.0) + $priceBonus + $sizeAdjustment + $bcBonus
             );
 
             if ($combinedScore > $highestCombined) {

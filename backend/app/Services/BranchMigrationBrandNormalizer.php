@@ -506,4 +506,67 @@ class BranchMigrationBrandNormalizer
         }
         return array_values(array_unique($counts));
     }
+
+    /**
+     * Extract canonical color/finish variant tokens (e.g. WRN, HITAM, PUTIH, SILVER).
+     *
+     * @return string[]
+     */
+    public function extractColors(string $normalizedName): array
+    {
+        $map = [
+            'WRN' => 'WRN',
+            'WARNA' => 'WRN',
+            'COLOR' => 'WRN',
+            'HITAM' => 'HITAM',
+            'BLACK' => 'HITAM',
+            'PUTIH' => 'PUTIH',
+            'WHITE' => 'PUTIH',
+            'MERAH' => 'MERAH',
+            'RED' => 'MERAH',
+            'BIRU' => 'BIRU',
+            'BLUE' => 'BIRU',
+            'HIJAU' => 'HIJAU',
+            'GREEN' => 'HIJAU',
+            'KUNING' => 'KUNING',
+            'YELLOW' => 'KUNING',
+            'SILVER' => 'SILVER',
+            'GOLD' => 'GOLD',
+            'PINK' => 'PINK',
+            'UNGU' => 'UNGU',
+            'PURPLE' => 'UNGU',
+            'VIOLET' => 'UNGU',
+            'ABU' => 'ABU',
+            'GREY' => 'ABU',
+            'GRAY' => 'ABU',
+        ];
+
+        $found = [];
+        foreach (explode(' ', $normalizedName) as $tok) {
+            if (isset($map[$tok])) {
+                $found[] = $map[$tok];
+            }
+        }
+
+        return array_values(array_unique($found));
+    }
+
+    /**
+     * Extract small standalone integer numbers (1..49, e.g. "CORONG PLS 9" vs "12", "NO 3" vs "4").
+     *
+     * @return int[]
+     */
+    public function extractSmallNumbers(string $normalizedName): array
+    {
+        $nums = [];
+        foreach (explode(' ', $normalizedName) as $tok) {
+            if (ctype_digit($tok)) {
+                $val = (int) $tok;
+                if ($val >= 1 && $val <= 49) {
+                    $nums[] = $val;
+                }
+            }
+        }
+        return array_values(array_unique($nums));
+    }
 }
