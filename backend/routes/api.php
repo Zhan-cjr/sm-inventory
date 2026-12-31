@@ -321,6 +321,11 @@ Route::prefix('v1')->group(function () {
         Route::get('/suggested-orders', [\App\Http\Controllers\Api\V1\SuggestedOrderController::class, 'index']);
         Route::post('/purchase-orders/create-from-suggestion', [\App\Http\Controllers\Api\V1\PurchaseOrderController::class, 'createFromSuggestion']);
         Route::post('/purchase-orders/create-bulk-from-suggestions', [\App\Http\Controllers\Api\V1\PurchaseOrderController::class, 'createBulkFromSuggestions']);
+
+        // Barcode Print Drafts (PWA Scan -> PC Print)
+        Route::get('/barcode-drafts', [\App\Http\Controllers\Api\V1\BarcodeDraftApiController::class, 'index']);
+        Route::post('/barcode-drafts', [\App\Http\Controllers\Api\V1\BarcodeDraftApiController::class, 'store']);
+        Route::delete('/barcode-drafts/{id}', [\App\Http\Controllers\Api\V1\BarcodeDraftApiController::class, 'destroy']);
     });
 });
 
