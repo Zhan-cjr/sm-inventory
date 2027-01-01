@@ -45,6 +45,9 @@ class ViewPurchaseOrder extends Page
                 ->form([
                     \Filament\Forms\Components\DatePicker::make('new_expired_date')
                         ->label('Tanggal Expired Baru')
+                        ->native(false)
+                        ->displayFormat('d/m/Y')
+                        ->format('Y-m-d')
                         ->default(fn () => now()->addDays(3)->format('Y-m-d'))
                         ->minDate(fn () => now()->toDateString())
                         ->required(),
@@ -55,9 +58,10 @@ class ViewPurchaseOrder extends Page
                 ->action(function (array $data) {
                     $this->record->reactivateExpired($data['new_expired_date'], $data['reason'] ?? null);
                     $this->record->refresh();
+                    $formattedDate = \Carbon\Carbon::parse($data['new_expired_date'])->format('d/m/Y');
                     \Filament\Notifications\Notification::make()
                         ->title("PO {$this->record->po_number} Diaktifkan Kembali")
-                        ->body("Masa berlaku diperpanjang hingga {$data['new_expired_date']}.")
+                        ->body("Masa berlaku diperpanjang hingga {$formattedDate}.")
                         ->success()
                         ->send();
                 }),
