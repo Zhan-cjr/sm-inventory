@@ -97,8 +97,15 @@ export const usePosCart = ({
     const existingItem = product.ppob_trx_type === 'inq_pay'
       ? null
       : items.find(i => i.productId === product.id && i.customerNo === resolvedCustomerNo);
+    const isDigital = product.product_type === 'digital';
     let manualDiscount = 0;
-    const qtyToAdd = explicitQty !== null ? parseFloat(explicitQty) : (parseFloat(nextItemQty) || 1);
+    const rawQtyToAdd = explicitQty !== null ? parseFloat(explicitQty) : (parseFloat(nextItemQty) || 1);
+    const qtyToAdd = isDigital ? 1 : rawQtyToAdd;
+
+    if (isDigital && rawQtyToAdd > 1) {
+      setAlertMsg({ text: 'Produk PPOB/Digital hanya dapat ditransaksikan Qty = 1 per transaksi!', type: 'error' });
+      setTimeout(() => setAlertMsg(null), 3500);
+    }
 
     const allowMinusStock = (() => {
       try {
@@ -134,6 +141,11 @@ export const usePosCart = ({
         : prevItems.find(i => i.productId === product.id && i.customerNo === resolvedCustomerNo);
 
       if (prevExisting) {
+        if (isDigital) {
+          setAlertMsg({ text: 'Produk PPOB/Digital hanya bisa Qty = 1. Selesaikan atau pisahkan transaksi baru untuk pengisian berikutnya.', type: 'error' });
+          setTimeout(() => setAlertMsg(null), 3500);
+          return prevItems;
+        }
         const updatedItem = {
           ...prevExisting,
           quantity: prevExisting.quantity + qtyToAdd,
@@ -358,8 +370,12 @@ export const usePosCart = ({
       const item = items.find(i => i.productId === productId);
       if (item && !item.isService) {
         const prod = dbProducts.find(p => p.id === productId);
-        if (prod && prod.product_type === 'digital') {
-          // Skip stock validation for digital products
+        if ((prod && prod.product_type === 'digital') || item.productType === 'digital') {
+          if (Number(quantity) !== 1) {
+            setAlertMsg({ text: 'Produk PPOB/Digital dikunci Qty = 1 per transaksi!', type: 'error' });
+            setTimeout(() => setAlertMsg(null), 3500);
+            return;
+          }
         } else {
           const allowMinusStock = (() => {
             try {

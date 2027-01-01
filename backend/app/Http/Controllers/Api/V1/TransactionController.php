@@ -239,6 +239,9 @@ class TransactionController extends Controller
 
                 foreach ($sortedItems as $item) {
                     $product = $productsMap->get($item['product_id']);
+                    if ($product && $product->product_type === 'digital' && abs((float) ($item['quantity'] ?? 1) - 1.0) > 0.0001) {
+                        throw new \Exception("Produk PPOB/Digital ({$product->name}) hanya diperbolehkan Qty = 1 per transaksi.");
+                    }
 
                     $txItem = TransactionItem::create([
                         'transaction_id' => $transaction->id,

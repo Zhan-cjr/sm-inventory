@@ -204,20 +204,24 @@ class SyncController extends Controller
                     $sortedItems = collect($txData['items'])->sortBy(fn ($i) => $i['productId'] ?? '')->values();
                     foreach ($sortedItems as $item) {
                         $isService = isset($item['isService']) && $item['isService'] === true;
+                        $isDigital = !$isService && isset($item['productType']) && $item['productType'] === 'digital';
+                        if ($isDigital && abs((float) ($item['quantity'] ?? 1) - 1.0) > 0.0001) {
+                            throw new \Exception('Produk PPOB/Digital hanya diperbolehkan Qty = 1 per item.');
+                        }
 
                         // Stock deduction is handled by TransactionItemObserver automatically
                         $txItem = TransactionItem::create([
                             'transaction_id' => $tx->id,
                             'product_id' => $isService ? null : $item['productId'],
                             'service_id' => $isService ? $item['productId'] : null,
-                            'quantity' => $item['quantity'],
+                            'quantity' => $isDigital ? 1 : $item['quantity'],
                             'unit_price' => $item['unitPrice'],
                             'discount_per_item' => min((float)$item['unitPrice'], (float)(($item['manualDiscount'] ?? 0) + ($item['discountPerItem'] ?? $item['discount_per_item'] ?? 0))),
                             'promotion_id' => $item['promotionId'] ?? $item['promotion_id'] ?? null,
                             'original_transaction_id' => $item['originalTransactionId'] ?? null,
                         ]);
 
-                        if (!$isService && isset($item['productType']) && $item['productType'] === 'digital') {
+                        if ($isDigital) {
                             $pendingPpobItems[] = $item;
                         }
                     }
