@@ -64,18 +64,29 @@
             <tbody>
                 @php
                     $totalQtyKirim = 0;
+                    $totalQtyTerima = 0;
                 @endphp
                 @foreach($doc->items as $index => $item)
                 @php
                     $unitCost = (float) ($item->unit_price ?: ($item->product?->cost_price_tax ?: $item->product?->cost_price ?: 0));
-                    $qtyTerima = $isReceiptView ? ($item->quantity_received ?? ($doc->status === 'received' ? $item->quantity : null)) : null;
+                    $qtyTerima = $isReceiptView ? ($item->quantity_received !== null ? (float) $item->quantity_received : ($doc->status === 'received' ? (float) $item->quantity : null)) : null;
+                    $shortage = ($isReceiptView && $qtyTerima !== null) ? max(0.0, round((float) $item->quantity - $qtyTerima, 3)) : 0.0;
                     $totalQtyKirim += (float) $item->quantity;
+                    if ($qtyTerima !== null) {
+                        $totalQtyTerima += $qtyTerima;
+                    }
                 @endphp
                 <tr>
                     <td class="text-center">{{ $index + 1 }}</td>
                     <td>
                         {{ $item->product ? $item->product->name : '-' }}
                         <span style="color: #666; font-size: 0.85em;"> | Barcode: {{ $item->product ? $item->product->barcode : '-' }}</span>
+                        @if($shortage > 0)
+                            <div style="color: #b91c1c; font-size: 0.82em; margin-top: 2px;">
+                                Selisih -{{ rtrim(rtrim(number_format($shortage, 2, ',', '.'), '0'), ',') }}
+                                ({{ $item->shortage_action === 'return_to_origin' ? 'Ketinggalan di Pengirim / Kembali' : 'Rusak / Hilang di Jalan' }})@if($item->shortage_notes) — {{ $item->shortage_notes }}@endif
+                            </div>
+                        @endif
                     </td>
                     <td class="text-center" style="font-weight: 600;">{{ $item->quantity }}</td>
                     <td class="text-right">Rp {{ number_format($unitCost, 0, ',', '.') }}</td>
@@ -88,9 +99,15 @@
 
         <table class="summary-box">
             <tr>
-                <td class="label">TOTAL QTY</td>
+                <td class="label">TOTAL QTY KIRIM</td>
                 <td class="value" style="font-weight: 600;">{{ rtrim(rtrim(number_format($totalQtyKirim, 2, ',', '.'), '0'), ',') }}</td>
             </tr>
+            @if($isReceiptView && $doc->status === 'received')
+            <tr>
+                <td class="label">TOTAL QTY TERIMA</td>
+                <td class="value" style="font-weight: 600;">{{ rtrim(rtrim(number_format($totalQtyTerima, 2, ',', '.'), '0'), ',') }}</td>
+            </tr>
+            @endif
             <tr>
                 <td class="label" style="font-size: 12pt;">TOTAL NILAI</td>
                 <td class="value" style="font-size: 12pt; font-weight: bold;">Rp {{ number_format($doc->total_amount, 0, ',', '.') }}</td>

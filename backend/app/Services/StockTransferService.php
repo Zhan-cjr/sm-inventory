@@ -68,15 +68,16 @@ class StockTransferService
     }
 
     /**
-     * Mark transfer as received and add stock to destination branch
+     * Mark transfer as received and add stock to destination branch.
+     * Supports partial receive per item via $receivedItems keyed by stock_transfer_item.id.
      */
-    public function markAsReceived(StockTransfer $transfer, $userId)
+    public function markAsReceived(StockTransfer $transfer, $userId, array $receivedItems = [])
     {
         if ($transfer->status !== 'in_transit') {
             throw new Exception("Hanya transfer berstatus in_transit yang dapat diterima.");
         }
 
-        $transfer->loadMissing('toBranch', 'items');
+        $transfer->loadMissing('toBranch', 'items.product');
         $isLegacyDestination = (bool) ($transfer->toBranch?->is_legacy_system ?? false);
 
         $user = $userId ? \App\Models\User::find($userId) : null;
@@ -94,39 +95,97 @@ class StockTransferService
             $transfer->status = 'received';
             $transfer->received_date = now()->toDateString();
             $transfer->received_by = $userId;
-            $transfer->save();
+            $discrepancyNotes = [];
 
             if (!$isLegacyDestination) {
                 foreach ($transfer->items->sortBy('product_id') as $item) {
-                    $stock = Stock::where('branch_id', $transfer->to_branch_id)
-                        ->where('product_id', $item->product_id)
-                        ->lockForUpdate()
-                        ->first();
+                    $qtySent = (float) $item->quantity;
+                    $entry = $receivedItems[$item->id] ?? [];
+                    $rawQtyReceived = array_key_exists('quantity_received', $entry) && $entry['quantity_received'] !== null && $entry['quantity_received'] !== ''
+                        ? (float) $entry['quantity_received']
+                        : $qtySent;
 
-                    if (!$stock) {
-                        $stock = Stock::create([
-                            'id' => Str::uuid()->toString(),
-                            'branch_id' => $transfer->to_branch_id,
-                            'product_id' => $item->product_id,
-                            'quantity_on_hand' => 0,
-                        ]);
+                    $qtyReceived = max(0.0, min($qtySent, $rawQtyReceived));
+                    $shortage = max(0.0, round($qtySent - $qtyReceived, 3));
+                    $shortageAction = $shortage > 0 ? ($entry['shortage_action'] ?? 'return_to_origin') : null;
+                    $shortageNotes = $shortage > 0 ? (trim((string) ($entry['shortage_notes'] ?? '')) ?: null) : null;
+
+                    $item->update([
+                        'quantity_received' => $qtyReceived,
+                        'shortage_action' => $shortageAction,
+                        'shortage_notes' => $shortageNotes,
+                    ]);
+
+                    if ($qtyReceived > 0) {
+                        $stock = Stock::where('branch_id', $transfer->to_branch_id)
+                            ->where('product_id', $item->product_id)
+                            ->lockForUpdate()
+                            ->first();
+
+                        if (!$stock) {
+                            $stock = Stock::create([
+                                'id' => Str::uuid()->toString(),
+                                'branch_id' => $transfer->to_branch_id,
+                                'product_id' => $item->product_id,
+                                'quantity_on_hand' => 0,
+                            ]);
+                        }
+
+                        $stock->quantity_on_hand += $qtyReceived;
+                        $transferPrice = (float) ($item->unit_price ?? 0);
+                        if ($transferPrice > 0) {
+                            $stock->cost_price = $transferPrice;
+                            $stock->cost_price_tax = $transferPrice;
+                        }
+                        $stock->log_type = 'TRANSFER_IN';
+                        $stock->reason_code = 'STOCK_TRANSFER';
+                        $stock->reference_doc_type = 'STOCK_TRANSFER';
+                        $stock->reference_doc_id = $transfer->transfer_number ?: $transfer->id;
+                        $stock->recorded_by = $userId;
+                        $stock->notes = "Transfer in from Branch ID: {$transfer->from_branch_id}" . ($shortage > 0 ? " (Diterima {$qtyReceived}/{$qtySent})" : '');
+                        $stock->save();
                     }
 
-                    $stock->quantity_on_hand += $item->quantity;
-                    $transferPrice = (float) ($item->unit_price ?? 0);
-                    if ($transferPrice > 0) {
-                        $stock->cost_price = $transferPrice;
-                        $stock->cost_price_tax = $transferPrice;
+                    if ($shortage > 0) {
+                        $prodName = $item->product?->name ?? $item->product_id;
+                        if ($shortageAction === 'return_to_origin') {
+                            $originStock = Stock::where('branch_id', $transfer->from_branch_id)
+                                ->where('product_id', $item->product_id)
+                                ->lockForUpdate()
+                                ->first();
+
+                            if (!$originStock) {
+                                $originStock = Stock::create([
+                                    'id' => Str::uuid()->toString(),
+                                    'branch_id' => $transfer->from_branch_id,
+                                    'product_id' => $item->product_id,
+                                    'quantity_on_hand' => 0,
+                                ]);
+                            }
+
+                            $originStock->quantity_on_hand += $shortage;
+                            $originStock->log_type = 'TRANSFER_SHORTAGE_RETURN';
+                            $originStock->reason_code = 'STOCK_TRANSFER';
+                            $originStock->reference_doc_type = 'STOCK_TRANSFER';
+                            $originStock->reference_doc_id = $transfer->transfer_number ?: $transfer->id;
+                            $originStock->recorded_by = $userId;
+                            $originStock->notes = "Pengembalian selisih transfer ({$shortage} pcs tertinggal)" . ($shortageNotes ? " - {$shortageNotes}" : '');
+                            $originStock->save();
+
+                            $discrepancyNotes[] = "[Selisih {$prodName}: Kirim {$qtySent}, Terima {$qtyReceived}, Kembali ke pengirim +{$shortage}]" . ($shortageNotes ? " ({$shortageNotes})" : '');
+                        } else {
+                            $discrepancyNotes[] = "[Selisih {$prodName}: Kirim {$qtySent}, Terima {$qtyReceived}, Rusak/Hilang -{$shortage} (Rekonsiliasi Admin)]" . ($shortageNotes ? " ({$shortageNotes})" : '');
+                        }
                     }
-                    $stock->log_type = 'TRANSFER_IN';
-                    $stock->reason_code = 'STOCK_TRANSFER';
-                    $stock->reference_doc_type = 'STOCK_TRANSFER';
-                    $stock->reference_doc_id = $transfer->transfer_number ?: $transfer->id;
-                    $stock->recorded_by = $userId;
-                    $stock->notes = "Transfer in from Branch ID: {$transfer->from_branch_id}";
-                    $stock->save();
                 }
             }
+
+            if (!empty($discrepancyNotes)) {
+                $existingNotes = trim((string) $transfer->notes);
+                $transfer->notes = trim(($existingNotes !== '' ? $existingNotes . "\n" : '') . implode("\n", $discrepancyNotes));
+            }
+
+            $transfer->save();
 
             DB::commit();
 

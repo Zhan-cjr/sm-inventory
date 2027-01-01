@@ -110,13 +110,14 @@ class StockTransfersTable
                     ->label(fn ($record) => $record->toBranch?->is_legacy_system ? 'Selesai (Legacy)' : 'Terima')
                     ->icon('heroicon-o-check-circle')
                     ->color('success')
-                    ->requiresConfirmation()
+                    ->modalWidth(fn ($record) => $record->toBranch?->is_legacy_system ? 'md' : '4xl')
+                    ->requiresConfirmation(fn ($record) => (bool) $record->toBranch?->is_legacy_system)
                     ->modalHeading(fn ($record) => $record->toBranch?->is_legacy_system
                         ? 'Konfirmasi Surat Jalan Diterima (Cabang Aplikasi Lama)'
                         : 'Konfirmasi Penerimaan Transfer Stok')
                     ->modalDescription(fn ($record) => $record->toBranch?->is_legacy_system
                         ? 'Cabang tujuan masih memakai aplikasi lama. Stok cabang tujuan TIDAK akan ditambah di SM Inventory dan sistem hanya mencatat jurnal keluar (JV-TF-OUT) pada cabang pengirim.'
-                        : 'Stok dan HPP (sesuai Harga Transfer) akan ditambahkan ke cabang tujuan dan jurnal transfer masuk/keluar akan dicatat.')
+                        : 'Sesuaikan Qty Terima jika ada selisih. Jika kurang/ketinggalan di pengirim, stok selisih otomatis dikembalikan ke cabang pengirim.')
                     ->visible(function ($record) {
                         if ($record->status !== 'in_transit') {
                             return false;
@@ -130,9 +131,88 @@ class StockTransfersTable
                         }
                         return $userBranchId === $record->to_branch_id;
                     })
-                    ->action(function ($record) {
+                    ->fillForm(function ($record) {
+                        if ($record->toBranch?->is_legacy_system) {
+                            return [];
+                        }
+                        $record->loadMissing('items.product');
+                        return [
+                            'receive_items' => $record->items->map(fn ($item) => [
+                                'item_id' => $item->id,
+                                'product_name' => $item->product?->name ?? '-',
+                                'qty_sent' => (float) $item->quantity,
+                                'quantity_received' => (float) $item->quantity,
+                                'shortage_action' => 'return_to_origin',
+                                'shortage_notes' => '',
+                            ])->values()->all(),
+                        ];
+                    })
+                    ->form(function ($record) {
+                        if ($record->toBranch?->is_legacy_system) {
+                            return [];
+                        }
+                        return [
+                            \Filament\Forms\Components\Repeater::make('receive_items')
+                                ->label('Daftar Barang Diterima')
+                                ->addable(false)
+                                ->deletable(false)
+                                ->reorderable(false)
+                                ->columns(12)
+                                ->schema([
+                                    \Filament\Forms\Components\Hidden::make('item_id'),
+                                    \Filament\Forms\Components\TextInput::make('product_name')
+                                        ->label('Produk')
+                                        ->disabled()
+                                        ->dehydrated(false)
+                                        ->columnSpan(4),
+                                    \Filament\Forms\Components\TextInput::make('qty_sent')
+                                        ->label('Qty Kirim')
+                                        ->numeric()
+                                        ->disabled()
+                                        ->dehydrated(false)
+                                        ->columnSpan(2),
+                                    \Filament\Forms\Components\TextInput::make('quantity_received')
+                                        ->label('Qty Terima')
+                                        ->numeric()
+                                        ->minValue(0)
+                                        ->required()
+                                        ->live()
+                                        ->columnSpan(2),
+                                    \Filament\Forms\Components\Select::make('shortage_action')
+                                        ->label('Perlakuan Selisih')
+                                        ->options([
+                                            'return_to_origin' => 'Ketinggalan di Pengirim (+stok asal)',
+                                            'discrepancy' => 'Rusak / Hilang (Rekonsiliasi Admin)',
+                                        ])
+                                        ->default('return_to_origin')
+                                        ->visible(fn (callable $get) => (float) $get('quantity_received') < (float) $get('qty_sent'))
+                                        ->required(fn (callable $get) => (float) $get('quantity_received') < (float) $get('qty_sent'))
+                                        ->columnSpan(4),
+                                    \Filament\Forms\Components\TextInput::make('shortage_notes')
+                                        ->label('Catatan Selisih (Opsional)')
+                                        ->placeholder('Contoh: 2 pcs tertinggal di tray / penyok')
+                                        ->visible(fn (callable $get) => (float) $get('quantity_received') < (float) $get('qty_sent'))
+                                        ->columnSpanFull(),
+                                ]),
+                        ];
+                    })
+                    ->action(function ($record, array $data) {
+                        $receivedMap = [];
+                        foreach ($data['receive_items'] ?? [] as $row) {
+                            if (!empty($row['item_id'])) {
+                                $receivedMap[$row['item_id']] = [
+                                    'quantity_received' => $row['quantity_received'],
+                                    'shortage_action' => $row['shortage_action'] ?? 'return_to_origin',
+                                    'shortage_notes' => $row['shortage_notes'] ?? null,
+                                ];
+                            }
+                        }
                         $service = new StockTransferService();
-                        $service->markAsReceived($record, \Illuminate\Support\Facades\Auth::id());
+                        $service->markAsReceived($record, \Illuminate\Support\Facades\Auth::id(), $receivedMap);
+                        \Filament\Notifications\Notification::make()
+                            ->title('Transfer Berhasil Diterima')
+                            ->success()
+                            ->send();
                     }),
                 Action::make('Tolak')
                     ->label(fn ($record) => $record->status === 'pending' ? 'Batal' : 'Tolak')
