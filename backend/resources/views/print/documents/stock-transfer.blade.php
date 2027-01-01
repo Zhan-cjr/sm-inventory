@@ -13,7 +13,14 @@
             <p>{{ $branchName }}<br>{{ $branchAddress }}</p>
         </div>
         <div class="document-title">
-            <h1>Transfer Stok (Stock Transfer)</h1>
+            @php
+                $docMode = request('doc_mode', 'auto');
+                $isReceiptView = ($docMode === 'penerimaan') || ($docMode === 'auto' && $doc->status === 'received');
+                $docTitle = $isReceiptView
+                    ? 'Bukti Penerimaan Transfer Stok'
+                    : 'Surat Jalan Transfer Stok';
+            @endphp
+            <h1>{{ $docTitle }}</h1>
         </div>
 
         <table class="info-table">
@@ -31,12 +38,15 @@
                 <td>{{ $doc->fromBranch ? $doc->fromBranch->name : '-' }}</td>
                 <td class="label" style="text-align: right;">Status</td>
                 <td class="separator">:</td>
-                <td>{{ strtoupper($doc->status) }}</td>
+                <td>{{ $isReceiptView ? strtoupper($doc->status) : ($doc->status === 'received' ? 'IN_TRANSIT (SALINAN SURAT JALAN)' : strtoupper($doc->status)) }}</td>
             </tr>
             <tr>
                 <td class="label">Cabang Tujuan</td>
                 <td class="separator">:</td>
-                <td colspan="4">{{ $doc->toBranch ? $doc->toBranch->name : '-' }}</td>
+                <td>{{ $doc->toBranch ? $doc->toBranch->name : '-' }}@if($doc->toBranch?->is_legacy_system) (Aplikasi Lama)@endif</td>
+                <td class="label" style="text-align: right;">Tgl Terima</td>
+                <td class="separator">:</td>
+                <td>{{ $isReceiptView && $doc->received_date ? \Carbon\Carbon::parse($doc->received_date)->format('d-m-Y') : '-' }}</td>
             </tr>
         </table>
 
@@ -46,15 +56,20 @@
                     <th style="width: 25px;" class="text-center">No</th>
                     <th>Produk / Barang</th>
                     <th class="text-center" style="width: 55px;">Qty Kirim</th>
-                    <th class="text-right" style="width: 85px;">Harga Beli</th>
+                    <th class="text-right" style="width: 90px;">Harga Transfer</th>
                     <th class="text-center" style="width: 55px;">Qty Terima</th>
                     <th class="text-right" style="width: 95px;">Total Nilai</th>
                 </tr>
             </thead>
             <tbody>
+                @php
+                    $totalQtyKirim = 0;
+                @endphp
                 @foreach($doc->items as $index => $item)
                 @php
                     $unitCost = (float) ($item->unit_price ?: ($item->product?->cost_price_tax ?: $item->product?->cost_price ?: 0));
+                    $qtyTerima = $isReceiptView ? ($item->quantity_received ?? ($doc->status === 'received' ? $item->quantity : null)) : null;
+                    $totalQtyKirim += (float) $item->quantity;
                 @endphp
                 <tr>
                     <td class="text-center">{{ $index + 1 }}</td>
@@ -64,7 +79,7 @@
                     </td>
                     <td class="text-center" style="font-weight: 600;">{{ $item->quantity }}</td>
                     <td class="text-right">Rp {{ number_format($unitCost, 0, ',', '.') }}</td>
-                    <td class="text-center">{{ $item->quantity_received ?: '-' }}</td>
+                    <td class="text-center">{{ $qtyTerima !== null ? $qtyTerima : '-' }}</td>
                     <td class="text-right" style="font-weight: 600;">Rp {{ number_format($item->subtotal, 0, ',', '.') }}</td>
                 </tr>
                 @endforeach
@@ -72,6 +87,10 @@
         </table>
 
         <table class="summary-box">
+            <tr>
+                <td class="label">TOTAL QTY</td>
+                <td class="value" style="font-weight: 600;">{{ rtrim(rtrim(number_format($totalQtyKirim, 2, ',', '.'), '0'), ',') }}</td>
+            </tr>
             <tr>
                 <td class="label" style="font-size: 12pt;">TOTAL NILAI</td>
                 <td class="value" style="font-size: 12pt; font-weight: bold;">Rp {{ number_format($doc->total_amount, 0, ',', '.') }}</td>
@@ -97,7 +116,7 @@
                 <td>
                     <div class="signature-line"></div>
                     Penerima<br>
-                    (............................)
+                    ({{ $isReceiptView && $doc->receiver ? $doc->receiver->name : '............................' }})
                 </td>
             </tr>
         </table>

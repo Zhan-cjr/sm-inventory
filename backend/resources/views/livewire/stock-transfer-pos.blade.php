@@ -83,8 +83,26 @@
                         </td>
                     </tr>
                     <tr>
+                        <td class="pos-label">Skema Harga</td>
+                        <td>
+                            <div style="display: flex; gap: 0.5rem; align-items: center;">
+                                <select class="pos-input" wire:model.live="pricingMode" style="flex: 1;">
+                                    <option value="cost">Harga Beli / HPP</option>
+                                    <option value="selling_discount">Harga Jual - Diskon (%)</option>
+                                </select>
+                                @if($pricingMode === 'selling_discount')
+                                    <input type="number" min="0" max="100" step="0.5" class="pos-input" wire:model="sellingDiscountPercent" style="width: 5.5rem;" placeholder="15">
+                                    <span class="pos-label" style="padding: 0;">%</span>
+                                @endif
+                                <button type="button" wire:click="applyPricingScheme" style="padding: 0.375rem 0.65rem; background-color: #2563eb; color: white; border-radius: 0.375rem; font-size: 0.75rem; font-weight: 600; white-space: nowrap;">
+                                    Terapkan
+                                </button>
+                            </div>
+                        </td>
+                    </tr>
+                    <tr>
                         <td class="pos-label">Catatan</td>
-                        <td><textarea class="pos-input" wire:model="notes" placeholder="Catatan tambahan mutasi..." rows="3"></textarea></td>
+                        <td><textarea class="pos-input" wire:model="notes" placeholder="Catatan tambahan mutasi..." rows="2"></textarea></td>
                     </tr>
                 </table>
             </div>

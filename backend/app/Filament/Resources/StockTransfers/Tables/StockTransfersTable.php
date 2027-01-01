@@ -77,10 +77,17 @@ class StockTransfersTable
             ])
             ->recordActions([
                 \Filament\Actions\Action::make('cetak_nota')
-                    ->label('Cetak Nota')
+                    ->label(fn (\App\Models\StockTransfer $record) => $record->status === 'received' ? 'Cetak Penerimaan' : 'Cetak Surat Jalan')
                     ->icon('heroicon-o-printer')
                     ->color('info')
                     ->url(fn (\App\Models\StockTransfer $record) => route('print.document', ['type' => 'transfer', 'ids' => [$record->id]]))
+                    ->openUrlInNewTab(),
+                \Filament\Actions\Action::make('cetak_surat_jalan_ulang')
+                    ->label('Cetak Surat Jalan')
+                    ->icon('heroicon-o-document-duplicate')
+                    ->color('gray')
+                    ->visible(fn (\App\Models\StockTransfer $record) => $record->status === 'received')
+                    ->url(fn (\App\Models\StockTransfer $record) => route('print.document', ['type' => 'transfer', 'ids' => [$record->id], 'doc_mode' => 'surat_jalan']))
                     ->openUrlInNewTab(),
                 ViewAction::make(),
                 EditAction::make(),
@@ -88,7 +95,13 @@ class StockTransfersTable
                     ->icon('heroicon-o-truck')
                     ->color('primary')
                     ->requiresConfirmation()
-                    ->visible(fn ($record) => $record->status === 'pending')
+                    ->visible(function ($record) {
+                        if ($record->status !== 'pending') {
+                            return false;
+                        }
+                        $userBranchId = Auth::user()?->branch_id;
+                        return empty($userBranchId) || $userBranchId === $record->from_branch_id;
+                    })
                     ->action(function ($record) {
                         $service = new StockTransferService();
                         $service->markAsInTransit($record, \Illuminate\Support\Facades\Auth::id());
@@ -103,11 +116,52 @@ class StockTransfersTable
                         : 'Konfirmasi Penerimaan Transfer Stok')
                     ->modalDescription(fn ($record) => $record->toBranch?->is_legacy_system
                         ? 'Cabang tujuan masih memakai aplikasi lama. Stok cabang tujuan TIDAK akan ditambah di SM Inventory dan sistem hanya mencatat jurnal keluar (JV-TF-OUT) pada cabang pengirim.'
-                        : 'Stok akan ditambahkan ke cabang tujuan dan jurnal transfer masuk/keluar akan dicatat.')
-                    ->visible(fn ($record) => $record->status === 'in_transit')
+                        : 'Stok dan HPP (sesuai Harga Transfer) akan ditambahkan ke cabang tujuan dan jurnal transfer masuk/keluar akan dicatat.')
+                    ->visible(function ($record) {
+                        if ($record->status !== 'in_transit') {
+                            return false;
+                        }
+                        $userBranchId = Auth::user()?->branch_id;
+                        if (empty($userBranchId)) {
+                            return true;
+                        }
+                        if ($record->toBranch?->is_legacy_system) {
+                            return $userBranchId === $record->from_branch_id;
+                        }
+                        return $userBranchId === $record->to_branch_id;
+                    })
                     ->action(function ($record) {
                         $service = new StockTransferService();
                         $service->markAsReceived($record, \Illuminate\Support\Facades\Auth::id());
+                    }),
+                Action::make('Tolak')
+                    ->label(fn ($record) => $record->status === 'pending' ? 'Batal' : 'Tolak')
+                    ->icon('heroicon-o-x-circle')
+                    ->color('danger')
+                    ->requiresConfirmation()
+                    ->modalHeading(fn ($record) => $record->status === 'pending' ? 'Batalkan Draft Transfer?' : 'Tolak Penerimaan Transfer?')
+                    ->modalDescription(fn ($record) => $record->status === 'pending'
+                        ? 'Transfer akan ditandai rejected.'
+                        : 'Transfer akan ditolak dan stok yang sudah terpotong akan dikembalikan ke cabang pengirim.')
+                    ->visible(function ($record) {
+                        if (!in_array($record->status, ['pending', 'in_transit'], true)) {
+                            return false;
+                        }
+                        $userBranchId = Auth::user()?->branch_id;
+                        if (empty($userBranchId)) {
+                            return true;
+                        }
+                        if ($record->status === 'pending') {
+                            return $userBranchId === $record->from_branch_id;
+                        }
+                        if ($record->toBranch?->is_legacy_system) {
+                            return $userBranchId === $record->from_branch_id;
+                        }
+                        return $userBranchId === $record->to_branch_id;
+                    })
+                    ->action(function ($record) {
+                        $service = new StockTransferService();
+                        $service->rejectTransfer($record, \Illuminate\Support\Facades\Auth::id());
                     }),
                 Action::make('export_csv_items')
                     ->label('CSV Item')
@@ -120,9 +174,9 @@ class StockTransfersTable
 
                         return response()->streamDownload(function () use ($record) {
                             $out = fopen('php://output', 'w');
-                            fputcsv($out, ['No Referensi', 'Dari Cabang', 'Ke Cabang', 'Tanggal', 'SKU', 'Barcode', 'Nama Produk', 'Qty', 'HPP', 'Subtotal']);
+                            fputcsv($out, ['No Referensi', 'Dari Cabang', 'Ke Cabang', 'Tanggal', 'SKU', 'Barcode', 'Nama Produk', 'Qty', 'Harga Transfer', 'Subtotal']);
                             foreach ($record->items as $item) {
-                                $cost = (float) ($item->product?->cost_price ?? 0);
+                                $unitPrice = (float) ($item->unit_price ?: ($item->product?->cost_price ?? 0));
                                 fputcsv($out, [
                                     $record->reference_number,
                                     $record->fromBranch?->name ?? '',
@@ -132,8 +186,8 @@ class StockTransfersTable
                                     $item->product?->barcode ?? '',
                                     $item->product?->name ?? '',
                                     $item->quantity,
-                                    $cost,
-                                    $item->quantity * $cost,
+                                    $unitPrice,
+                                    $item->quantity * $unitPrice,
                                 ]);
                             }
                             fclose($out);

@@ -20,6 +20,9 @@ class StockTransferPos extends Component
     public $status;
     public $cetak_nota = false;
 
+    public $pricingMode = 'cost'; // 'cost' | 'selling_discount'
+    public $sellingDiscountPercent = 15;
+
     public $visibleColumns = ['barcode', 'name', 'stock_available', 'qty_transfer', 'unit_price', 'subtotal', 'notes'];
 
     public $searchQuery = '';
@@ -285,6 +288,7 @@ class StockTransferPos extends Component
                 Notification::make()->title('Stok barang kosong di cabang pengirim!')->danger()->send();
                 return;
             }
+            $unitPrice = $this->resolveTransferUnitPrice($product, $stock);
             $this->cart[] = [
                 'product_id' => $product->id,
                 'sku' => $product->sku,
@@ -292,13 +296,55 @@ class StockTransferPos extends Component
                 'name' => $product->name,
                 'stock_available' => $availableStock,
                 'qty_transfer' => 1,
-                'unit_price' => $stock->cost_price ?: ($product->cost_price ?? 0),
-                'subtotal' => $stock->cost_price ?: ($product->cost_price ?? 0),
+                'unit_price' => $unitPrice,
+                'subtotal' => $unitPrice,
                 'notes' => ''
             ];
         }
 
         $this->calculateTotals();
+    }
+
+    protected function resolveTransferUnitPrice($product, $stock = null): float
+    {
+        if ($this->pricingMode === 'selling_discount') {
+            $sellingPrice = (float) (($stock?->selling_price ?? 0) > 0 ? $stock->selling_price : ($product?->selling_price ?? 0));
+            $discount = max(0.0, min(100.0, (float) $this->sellingDiscountPercent));
+            return round($sellingPrice * (1 - ($discount / 100)), 0);
+        }
+
+        return (float) (($stock?->cost_price ?? 0) > 0 ? $stock->cost_price : ($product?->cost_price ?? 0));
+    }
+
+    public function applyPricingScheme(): void
+    {
+        if (empty($this->cart)) {
+            return;
+        }
+
+        $productIds = collect($this->cart)->pluck('product_id')->unique()->filter()->all();
+        $products = Product::whereIn('id', $productIds)->get()->keyBy('id');
+        $stocks = \App\Models\Stock::where('branch_id', $this->from_branch_id)
+            ->whereIn('product_id', $productIds)
+            ->get()
+            ->keyBy('product_id');
+
+        foreach ($this->cart as $index => $row) {
+            $product = $products->get($row['product_id']);
+            if (!$product) {
+                continue;
+            }
+            $stock = $stocks->get($row['product_id']);
+            $this->cart[$index]['unit_price'] = $this->resolveTransferUnitPrice($product, $stock);
+            $this->recalculateRow($index);
+        }
+
+        $this->calculateTotals();
+
+        $label = $this->pricingMode === 'selling_discount'
+            ? "Harga Jual - {$this->sellingDiscountPercent}%"
+            : 'Harga Beli / HPP';
+        Notification::make()->title("Skema harga diterapkan: {$label}")->success()->send();
     }
 
     public function checkQty($index)

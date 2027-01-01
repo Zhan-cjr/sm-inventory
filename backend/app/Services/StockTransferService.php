@@ -20,6 +20,11 @@ class StockTransferService
             throw new Exception("Hanya transfer berstatus pending yang dapat dikirim.");
         }
 
+        $user = $userId ? \App\Models\User::find($userId) : null;
+        if ($user && !empty($user->branch_id) && $user->branch_id !== $transfer->from_branch_id) {
+            throw new Exception("Hanya cabang pengirim yang dapat mengirim transfer ini.");
+        }
+
         DB::beginTransaction();
         try {
             $transfer->status = 'in_transit';
@@ -71,11 +76,21 @@ class StockTransferService
             throw new Exception("Hanya transfer berstatus in_transit yang dapat diterima.");
         }
 
+        $transfer->loadMissing('toBranch', 'items');
+        $isLegacyDestination = (bool) ($transfer->toBranch?->is_legacy_system ?? false);
+
+        $user = $userId ? \App\Models\User::find($userId) : null;
+        if ($user && !empty($user->branch_id)) {
+            if ($isLegacyDestination && $user->branch_id !== $transfer->from_branch_id) {
+                throw new Exception("Hanya cabang pengirim atau admin pusat yang dapat menyelesaikan Surat Jalan legacy ini.");
+            }
+            if (!$isLegacyDestination && $user->branch_id !== $transfer->to_branch_id) {
+                throw new Exception("Hanya cabang tujuan yang dapat mengonfirmasi penerimaan transfer ini.");
+            }
+        }
+
         DB::beginTransaction();
         try {
-            $transfer->loadMissing('toBranch', 'items');
-            $isLegacyDestination = (bool) ($transfer->toBranch?->is_legacy_system ?? false);
-
             $transfer->status = 'received';
             $transfer->received_date = now()->toDateString();
             $transfer->received_by = $userId;
@@ -98,6 +113,11 @@ class StockTransferService
                     }
 
                     $stock->quantity_on_hand += $item->quantity;
+                    $transferPrice = (float) ($item->unit_price ?? 0);
+                    if ($transferPrice > 0) {
+                        $stock->cost_price = $transferPrice;
+                        $stock->cost_price_tax = $transferPrice;
+                    }
                     $stock->log_type = 'TRANSFER_IN';
                     $stock->reason_code = 'STOCK_TRANSFER';
                     $stock->reference_doc_type = 'STOCK_TRANSFER';
@@ -131,6 +151,21 @@ class StockTransferService
     {
         if (!in_array($transfer->status, ['pending', 'in_transit'])) {
             throw new Exception("Transfer ini tidak dapat dibatalkan/ditolak pada status saat ini.");
+        }
+
+        $transfer->loadMissing('toBranch');
+        $isLegacyDestination = (bool) ($transfer->toBranch?->is_legacy_system ?? false);
+        $user = $userId ? \App\Models\User::find($userId) : null;
+        if ($user && !empty($user->branch_id)) {
+            if ($transfer->status === 'pending' && $user->branch_id !== $transfer->from_branch_id) {
+                throw new Exception("Hanya cabang pengirim yang dapat membatalkan transfer berstatus pending.");
+            }
+            if ($transfer->status === 'in_transit') {
+                $allowedBranch = $isLegacyDestination ? $transfer->from_branch_id : $transfer->to_branch_id;
+                if ($user->branch_id !== $allowedBranch) {
+                    throw new Exception("Anda tidak berwenang menolak transfer ini pada status dikirim.");
+                }
+            }
         }
 
         DB::beginTransaction();
