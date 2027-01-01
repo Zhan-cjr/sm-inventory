@@ -34,6 +34,34 @@ class ViewPurchaseOrder extends Page
     protected function getHeaderActions(): array
     {
         return [
+            Action::make('activate_expired')
+                ->label('Aktifkan')
+                ->icon('heroicon-o-arrow-path')
+                ->color('warning')
+                ->requiresConfirmation()
+                ->modalHeading('Aktifkan Kembali PO Expired')
+                ->modalDescription(fn () => "Perpanjang masa berlaku PO {$this->record->po_number} agar muncul kembali di Pengecekan Gudang.")
+                ->visible(fn () => $this->record->isExpiredForReceiving())
+                ->form([
+                    \Filament\Forms\Components\DatePicker::make('new_expired_date')
+                        ->label('Tanggal Expired Baru')
+                        ->default(fn () => now()->addDays(3)->format('Y-m-d'))
+                        ->minDate(fn () => now()->toDateString())
+                        ->required(),
+                    \Filament\Forms\Components\Textarea::make('reason')
+                        ->label('Alasan Pengaktifan (Opsional)')
+                        ->placeholder('Contoh: Pengiriman supplier terhambat, barang sudah tiba'),
+                ])
+                ->action(function (array $data) {
+                    $this->record->reactivateExpired($data['new_expired_date'], $data['reason'] ?? null);
+                    $this->record->refresh();
+                    \Filament\Notifications\Notification::make()
+                        ->title("PO {$this->record->po_number} Diaktifkan Kembali")
+                        ->body("Masa berlaku diperpanjang hingga {$data['new_expired_date']}.")
+                        ->success()
+                        ->send();
+                }),
+
             Action::make('approve')
                 ->label('Approve PO')
                 ->icon('heroicon-o-check-circle')

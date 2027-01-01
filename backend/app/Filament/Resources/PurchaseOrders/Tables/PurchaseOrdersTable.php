@@ -148,6 +148,33 @@ class PurchaseOrdersTable
                     ->url(fn (\App\Models\PurchaseOrder $record) => route('print.document', ['type' => 'po', 'ids' => [$record->id]]))
                     ->openUrlInNewTab()
                     ->visible(fn (\App\Models\PurchaseOrder $record) => strtolower($record->status) === 'approved' && (!$record->expired_date || $record->expired_date >= now()->toDateString())),
+
+                Action::make('activate_expired')
+                    ->label('Aktifkan')
+                    ->icon('heroicon-o-arrow-path')
+                    ->color('warning')
+                    ->requiresConfirmation()
+                    ->modalHeading('Aktifkan Kembali PO Expired')
+                    ->modalDescription(fn (\App\Models\PurchaseOrder $record) => "Perpanjang masa berlaku PO {$record->po_number} agar muncul kembali di Pengecekan Gudang.")
+                    ->visible(fn (\App\Models\PurchaseOrder $record) => $record->isExpiredForReceiving())
+                    ->form([
+                        \Filament\Forms\Components\DatePicker::make('new_expired_date')
+                            ->label('Tanggal Expired Baru')
+                            ->default(fn () => now()->addDays(3)->format('Y-m-d'))
+                            ->minDate(fn () => now()->toDateString())
+                            ->required(),
+                        \Filament\Forms\Components\Textarea::make('reason')
+                            ->label('Alasan Pengaktifan (Opsional)')
+                            ->placeholder('Contoh: Pengiriman supplier terhambat, barang sudah tiba'),
+                    ])
+                    ->action(function (\App\Models\PurchaseOrder $record, array $data) {
+                        $record->reactivateExpired($data['new_expired_date'], $data['reason'] ?? null);
+                        \Filament\Notifications\Notification::make()
+                            ->title("PO {$record->po_number} Diaktifkan Kembali")
+                            ->body("Masa berlaku diperpanjang hingga {$data['new_expired_date']}.")
+                            ->success()
+                            ->send();
+                    }),
                 Action::make('request_approval')
                     ->label('Request Approval')
                     ->icon('heroicon-o-paper-airplane')

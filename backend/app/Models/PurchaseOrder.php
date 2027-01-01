@@ -196,4 +196,29 @@ public function goodsReceipts(): HasMany
             });
         });
     }
+
+    public function isExpiredForReceiving(): bool
+    {
+        return strtolower((string) $this->status) === 'approved'
+            && $this->expired_date !== null
+            && $this->expired_date->toDateString() < now()->toDateString();
+    }
+
+    public function reactivateExpired(string $newExpiredDate, ?string $reason = null, ?string $actorName = null): void
+    {
+        $oldExpired = $this->expired_date ? $this->expired_date->format('Y-m-d') : '-';
+        $actor = $actorName ?: (auth()->user()?->name ?? 'System');
+        $timestamp = now()->format('Y-m-d H:i');
+        $entry = "[Aktifkan Ulang {$timestamp} oleh {$actor}] Expired {$oldExpired} → {$newExpiredDate}";
+        $trimmedReason = trim((string) $reason);
+        if ($trimmedReason !== '') {
+            $entry .= " | Alasan: {$trimmedReason}";
+        }
+
+        $existingNotes = trim((string) $this->notes);
+        $this->update([
+            'expired_date' => $newExpiredDate,
+            'notes' => $existingNotes !== '' ? $existingNotes . "\n" . $entry : $entry,
+        ]);
+    }
 }
